@@ -11,6 +11,12 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+### Added
+
+- cache: TLS 1.2+ support for the `redis` cache driver via `rediss://` URLs
+  and `cache.tls.{enabled,server_name,ca_file,insecure_skip_verify}`, wired
+  through `internal/resp.Options.TLSConfig`. (#140)
+
 ## [0.28.5] - 2026-11-08
 
 Security patch release from the fifth independent review round: a
