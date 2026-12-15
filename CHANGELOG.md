@@ -11,6 +11,28 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+### Security
+
+- toolchain: bump `go.mod` and `tools/go.mod` `toolchain` to `go1.27.5` and refresh
+  the `deploy/Dockerfile` `golang:1.27.5` base image digest to pick up stdlib fixes
+  (GO-2026-6859, GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049,
+  GO-2026-7051, GO-2026-7052).
+- deps: upgrade `golang.org/x/net` to `v0.64.0` (module GO-2026-7051, GO-2026-7052)
+  and the OpenTelemetry group to `v1.48.0` / `otelhttp v0.73.0` / `otelgrpc v0.73.0` /
+  `otelslog v0.21.1` / `otlploggrpc v0.24.0` (with `otel/sdk/log` graduating from
+  `v0.22.0` to `v1.48.0`, eliminating GO-2026-6974 in both the root module and `tools/`).
+
+### Changed
+
+- deps: fold Dependabot updates for `koanf/parsers/dotenv` `v1.1.3` (#146),
+  `alicebob/miniredis/v2` `v2.40.0` (#147), `nats-io/nats.go` `v1.55.0` (#148),
+  `go.yaml.in/yaml/v3` `v3.0.6`, `grpc-gateway/v2` `v2.34.0`, and
+  `google.golang.org/grpc` `v1.85.0` (#150), updating `client/http_test.go` for
+  `otelhttp v0.73.0`.
+- ci: add a daily scheduled `vuln` job (`0 6 * * *`) in `.github/workflows/ci.yml`
+  and guard `cd api` in `make vuln` so `make vuln` runs daily and also works in
+  scaffolded projects without `api/`.
+
 ## [0.28.5] - 2026-11-08
 
 Security patch release from the fifth independent review round: a

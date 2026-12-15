@@ -4,9 +4,11 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "0 6 * * *"
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'schedule' && 'schedule' || github.ref }}
   # Only superseded PR runs are cancelled: every commit on main is a release
   # candidate and must keep a completed run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -16,6 +18,7 @@ env:
 
 jobs:
   ci:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     # The job only reads the repository; nothing here writes to it.
     permissions:
@@ -211,6 +214,7 @@ jobs:
   # CLI from the change under test, scaffolds from this checkout, and runs the
   # scaffold's own gates, then adds an API with `gortexa gen` and runs them again.
   scaffold:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -254,3 +258,25 @@ jobs:
           make gen
           go mod tidy -diff
           make build vet test lint
+
+  vuln:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Put go-installed tools on PATH
+        run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Install toolchain
+        run: make bootstrap
+
+      - name: Vulnerability scan
+        run: make vuln
