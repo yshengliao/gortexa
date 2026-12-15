@@ -235,12 +235,19 @@ func run() error {
 // newVerifier builds the JWT verifier: RS256/ES256 against the issuer's JWKS
 // when auth.jwks_url is set, otherwise HS256 with auth.jwt_secret.
 func newVerifier(ctx context.Context, c config.AuthConfig) (*auth.Verifier, error) {
+	var opts []auth.VerifierOption
+	if c.RequireIAT {
+		opts = append(opts, auth.WithIssuedAt())
+	}
+	if c.MaxTokenAge > 0 {
+		opts = append(opts, auth.WithMaxTokenAge(c.MaxTokenAge))
+	}
 	if c.JWKSURL == "" {
-		return auth.NewVerifier([]byte(c.JWTSecret.Reveal()), c.Issuer, c.Audience)
+		return auth.NewVerifierWithOptions([]byte(c.JWTSecret.Reveal()), c.Issuer, c.Audience, opts...)
 	}
 	keys, err := auth.NewJWKS(ctx, c.JWKSURL)
 	if err != nil {
 		return nil, err
 	}
-	return auth.NewKeySetVerifier(keys, c.Issuer, c.Audience)
+	return auth.NewKeySetVerifierWithOptions(keys, c.Issuer, c.Audience, opts...)
 }

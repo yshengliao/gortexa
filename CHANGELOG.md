@@ -11,6 +11,13 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+### Added
+
+- auth: opt-in `iat` validation (`auth.WithIssuedAt()`, `auth.WithMaxTokenAge()`,
+  `NewVerifierWithOptions`, `NewKeySetVerifierWithOptions`) and matching
+  `auth.require_iat` / `auth.max_token_age` configuration fields (default off for
+  backward compatibility). (#141)
+
 ## [0.28.5] - 2026-11-08
 
 Security patch release from the fifth independent review round: a

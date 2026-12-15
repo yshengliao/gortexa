@@ -41,6 +41,9 @@ func TestAuthReason(t *testing.T) {
 		want string
 	}{
 		{"expired", apperr.Wrap(apperr.CatUnauthenticated, "invalid or expired token", authpkg.ErrExpiredToken), "expired"},
+		{"missing iat", apperr.Wrap(apperr.CatUnauthenticated, "invalid or expired token", authpkg.ErrMissingIssuedAt), "missing_iat"},
+		{"future iat", apperr.Wrap(apperr.CatUnauthenticated, "invalid or expired token", authpkg.ErrFutureIssuedAt), "future_iat"},
+		{"too old", apperr.Wrap(apperr.CatUnauthenticated, "invalid or expired token", authpkg.ErrTokenTooOld), "too_old"},
 		{"missing", apperr.New(apperr.CatUnauthenticated, "missing authorization"), "missing"},
 		{"malformed", apperr.New(apperr.CatUnauthenticated, "malformed authorization"), "invalid"},
 		{"generic invalid", apperr.New(apperr.CatUnauthenticated, "invalid or expired token"), "invalid"},

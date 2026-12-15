@@ -81,6 +81,13 @@ type AuthConfig struct {
 	// service A is rejected by service B). Empty keeps aud unchecked.
 	Audience string        `koanf:"audience"`
 	TTL      time.Duration `koanf:"ttl"`
+	// RequireIAT requires tokens to carry an iat claim and rejects tokens
+	// issued in the future beyond the verifier's clock-skew leeway. Default
+	// false for backwards compatibility.
+	RequireIAT bool `koanf:"require_iat"`
+	// MaxTokenAge caps token age (now - iat) when positive, even if exp is
+	// still ahead. Setting a positive max age implies RequireIAT.
+	MaxTokenAge time.Duration `koanf:"max_token_age"`
 }
 
 type DBConfig struct {
@@ -168,6 +175,8 @@ func defaults() map[string]any {
 		"server.reflection":                 false,
 		"auth.issuer":                       "gortexa",
 		"auth.ttl":                          "1h",
+		"auth.require_iat":                  false,
+		"auth.max_token_age":                "0s",
 		"db.max_conns":                      10,
 		"cache.driver":                      "memory", // in-memory default; "redis" opts in to a distributed cache
 		"cache.addr":                        "localhost:6379",
@@ -380,6 +389,9 @@ func (c *Config) Validate() error {
 	// blanking GORTEXA_AUTH__ISSUER.
 	if strings.TrimSpace(c.Auth.Issuer) == "" {
 		errs = append(errs, "auth.issuer is required")
+	}
+	if c.Auth.MaxTokenAge < 0 {
+		errs = append(errs, "auth.max_token_age must not be negative")
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config: %s", strings.Join(errs, "; "))

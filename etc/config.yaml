@@ -18,6 +18,8 @@ auth:
   issuer: "gortexa"
   # audience: "myapp"  # optional; isolates services sharing a secret+issuer (aud claim required when set)
   ttl: 1h
+  # require_iat: false   # optional; require iat claim and reject future iat past 60s leeway
+  # max_token_age: 24h   # optional; reject tokens older than max_token_age (implies require_iat)
 
 cache:
   # driver "memory" (default) is a process-local in-memory cache — no external

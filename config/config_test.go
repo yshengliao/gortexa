@@ -113,3 +113,36 @@ func TestDefaultGRPCFirstMessageTimeout(t *testing.T) {
 		t.Fatalf("server.grpc_first_message_timeout default = %v, want 30s", cfg.Server.GRPCFirstMessageTimeout)
 	}
 }
+
+func TestAuthIATConfigDefaultsEnvAndValidation(t *testing.T) {
+	def := config.MustBuild(config.WithEnviron(func() []string {
+		return []string{"GORTEXA_AUTH__JWT_SECRET=" + validSecret}
+	}))
+	if def.Auth.RequireIAT || def.Auth.MaxTokenAge != 0 {
+		t.Fatalf("defaults: require_iat=%v max_token_age=%v, want false / 0", def.Auth.RequireIAT, def.Auth.MaxTokenAge)
+	}
+
+	custom := config.MustBuild(config.WithEnviron(func() []string {
+		return []string{
+			"GORTEXA_AUTH__JWT_SECRET=" + validSecret,
+			"GORTEXA_AUTH__REQUIRE_IAT=true",
+			"GORTEXA_AUTH__MAX_TOKEN_AGE=24h",
+		}
+	}))
+	if !custom.Auth.RequireIAT || custom.Auth.MaxTokenAge != 24*time.Hour {
+		t.Fatalf("env override: require_iat=%v max_token_age=%v, want true / 24h", custom.Auth.RequireIAT, custom.Auth.MaxTokenAge)
+	}
+
+	bad, err := config.BuildUnvalidated(config.WithEnviron(func() []string {
+		return []string{
+			"GORTEXA_AUTH__JWT_SECRET=" + validSecret,
+			"GORTEXA_AUTH__MAX_TOKEN_AGE=-5m",
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bad.Validate(); err == nil {
+		t.Fatal("Validate() accepted negative auth.max_token_age")
+	}
+}

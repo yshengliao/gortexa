@@ -239,7 +239,8 @@ reboot, and verify the running kernel, including hosts running containers.
   does no TLS itself — bearer tokens transit it — so put it behind a reverse
   proxy, service mesh, or load balancer that terminates TLS before exposing it.
 - **Authorization is the app's job.** The framework authenticates (verifies the
-  JWT) and exposes the token's `Roles` via `auth.ClaimsFrom(ctx)`, but enforces
+  JWT, with opt-in `auth.require_iat` and `auth.max_token_age` validation) and
+  exposes the token's `Roles` via `auth.ClaimsFrom(ctx)`, but enforces
   no role/permission policy — add your own checks in your handlers.
 - Register real dependency checks with `app.Health().Register(...)` so `/readyz`
   reflects DB/cache/MQ reachability; the sample only registers a static `self`.

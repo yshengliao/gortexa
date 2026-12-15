@@ -77,8 +77,15 @@ func authReason(err error) string {
 	if err == nil {
 		return ""
 	}
-	if errors.Is(err, authpkg.ErrExpiredToken) {
+	switch {
+	case errors.Is(err, authpkg.ErrExpiredToken):
 		return "expired"
+	case errors.Is(err, authpkg.ErrMissingIssuedAt):
+		return "missing_iat"
+	case errors.Is(err, authpkg.ErrFutureIssuedAt):
+		return "future_iat"
+	case errors.Is(err, authpkg.ErrTokenTooOld):
+		return "too_old"
 	}
 	if e, ok := errors.AsType[*apperr.Error](err); ok && e != nil && e.Msg == "missing authorization" {
 		return "missing"
