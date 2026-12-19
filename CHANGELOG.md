@@ -17,6 +17,11 @@ touches it names the api version it needs.
   and `cache.tls.{enabled,server_name,ca_file,insecure_skip_verify}`, wired
   through `internal/resp.Options.TLSConfig`. (#140)
 
+- auth: opt-in `iat` validation (`auth.WithIssuedAt()`, `auth.WithMaxTokenAge()`,
+  `NewVerifierWithOptions`, `NewKeySetVerifierWithOptions`) and matching
+  `auth.require_iat` / `auth.max_token_age` configuration fields (default off for
+  backward compatibility). (#141)
+
 ## [0.28.6] - 2026-12-20
 
 ### Security
