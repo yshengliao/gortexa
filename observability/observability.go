@@ -34,6 +34,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/yshengliao/gortexa/config"
+	"github.com/yshengliao/gortexa/internal/spanattr"
 )
 
 // ShutdownFunc flushes and stops an exporter.
@@ -219,7 +220,9 @@ const otherMethod = "_OTHER"
 // otherMethod: otherwise any caller could mint one metric series per name and
 // push real methods past the SDK cardinality limit.
 func ServerStatsHandler() stats.Handler {
-	return knownMethodHandler{otelgrpc.NewServerHandler()}
+	// Only extract W3C trace context. Client baggage must not become trusted
+	// context on downstream calls. The request-ID stage adds its own member.
+	return knownMethodHandler{otelgrpc.NewServerHandler(otelgrpc.WithPropagators(propagation.TraceContext{}))}
 }
 
 type knownMethodHandler struct{ stats.Handler }
@@ -268,22 +271,15 @@ func newResource(ctx context.Context, service, version string) (*resource.Resour
 	return resource.New(ctx, resource.WithAttributes(attrs...))
 }
 
-// SetupTracing installs the global tracer provider. With no OTLP endpoint it
-// installs a no-op provider and a no-op shutdown.
-// maxSpanAttributeValueBytes bounds every string attribute the SDK retains.
-// Several attributes copy client-controlled strings (the MCP request id, the
-// masked tool arguments under genai_capture_content), and a remote parent
-// with the sampled flag is always sampled under ParentBased, so without a
-// limit an unauthenticated caller sized the spans the batch processor holds
-// until export (up to 2048 of them).
-const maxSpanAttributeValueBytes = 4096
-
 func spanLimits() sdktrace.SpanLimits {
 	l := sdktrace.NewSpanLimits()
-	l.AttributeValueLengthLimit = maxSpanAttributeValueBytes
+	// The SDK counts Unicode code points, not UTF-8 bytes.
+	l.AttributeValueLengthLimit = spanattr.MaxRunes
 	return l
 }
 
+// SetupTracing installs the global tracer provider. With no OTLP endpoint it
+// installs a no-op provider and a no-op shutdown.
 func SetupTracing(ctx context.Context, cfg config.ObservConfig) (ShutdownFunc, error) {
 	installErrorHandler()
 	// Propagate W3C trace context and baggage across services and the in-process

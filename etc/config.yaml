@@ -3,6 +3,9 @@
 server:
   addr: ":8080"
   shutdown_timeout: 20s
+  # Rate limits use the direct peer by default. Only trust proxies that
+  # overwrite or append the observed peer IP in X-Forwarded-For.
+  # trusted_proxies: ["192.0.2.10/32", "2001:db8::10/128"]
   enable_cors: true
   openapi: true
   # reflection exposes the full service schema over the shared gRPC/HTTP/MCP

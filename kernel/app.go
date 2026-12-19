@@ -27,6 +27,7 @@ import (
 	"github.com/yshengliao/gortexa/config"
 	"github.com/yshengliao/gortexa/health"
 	"github.com/yshengliao/gortexa/interceptor"
+	"github.com/yshengliao/gortexa/internal/clientip"
 )
 
 const loopbackBufSize = 1024 * 1024
@@ -45,6 +46,7 @@ const maxConcurrentStreamsPerConn = 250
 // gateway and MCP handlers, and a health registry, and serves them all on one
 // h2c listener.
 type App struct {
+	proxies      clientip.Proxies
 	cfg          *config.Config
 	log          *slog.Logger
 	health       *health.Registry
@@ -192,6 +194,10 @@ func New(opts ...Option) (*App, error) {
 		ac.log = slog.Default()
 	}
 
+	proxies, err := clientip.Parse(ac.cfg.Server.TrustedProxies)
+	if err != nil {
+		return nil, fmt.Errorf("kernel: %w", err)
+	}
 	serverOpts := []grpc.ServerOption{}
 	if ac.statsHandler != nil {
 		serverOpts = append(serverOpts, grpc.StatsHandler(ac.statsHandler))
@@ -207,6 +213,7 @@ func New(opts ...Option) (*App, error) {
 	serverOpts = append(serverOpts, ac.extraServerOpts...)
 
 	a := &App{
+		proxies:     proxies,
 		cfg:         ac.cfg,
 		log:         ac.log,
 		health:      health.NewRegistry(),
@@ -353,9 +360,9 @@ func (a *App) handler() http.Handler {
 		http.HandlerFunc(a.handleReadyz),
 	)
 	if a.httpWrap != nil {
-		return a.httpWrap(mux)
+		mux = a.httpWrap(mux)
 	}
-	return mux
+	return a.proxies.Wrap(mux)
 }
 
 // h2cProtocols enables cleartext HTTP/2 (h2c) alongside HTTP/1.1 on one server,

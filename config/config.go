@@ -23,6 +23,8 @@ import (
 	env "github.com/knadh/koanf/providers/env/v2"
 	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/v2"
+
+	"github.com/yshengliao/gortexa/internal/clientip"
 )
 
 // devPlaceholderSecret is the sample JWT secret shipped in etc/config.yaml and
@@ -42,6 +44,9 @@ type Config struct {
 }
 
 type ServerConfig struct {
+	// TrustedProxies lists the proxy CIDRs allowed to forward rate-limit
+	// identities via X-Forwarded-For. Empty trusts no proxy.
+	TrustedProxies  []string      `koanf:"trusted_proxies"`
 	Addr            string        `koanf:"addr"`
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
 	// ShutdownDelay is how long Shutdown keeps the listener open, answering
@@ -273,10 +278,12 @@ func BuildUnvalidated(opts ...Option) (*Config, error) {
 	}
 
 	var c Config
+	var decoded mapstructure.Metadata
 	if err := k.UnmarshalWithConf("", &c, koanf.UnmarshalConf{
 		Tag: "koanf",
 		DecoderConfig: &mapstructure.DecoderConfig{
 			Result:           &c,
+			Metadata:         &decoded,
 			TagName:          "koanf",
 			WeaklyTypedInput: true,
 			DecodeHook: mapstructure.ComposeDecodeHookFunc(
@@ -292,6 +299,14 @@ func BuildUnvalidated(opts ...Option) (*Config, error) {
 		},
 	}); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
+	}
+	// Unknown auth settings silently disable optional checks. Scope this to auth:
+	// the environment prefix also covers GORTEXA_CONFIG and application keys.
+	for _, key := range decoded.Unused {
+		k := strings.ToLower(key)
+		if k == "auth" || strings.HasPrefix(k, "auth.") || strings.HasPrefix(k, "auth_") {
+			return nil, fmt.Errorf("config: unknown auth setting %q", key)
+		}
 	}
 	if err := c.Cache.extractURLPassword(); err != nil {
 		return nil, err
@@ -411,6 +426,9 @@ func rejectIntOverflow() mapstructure.DecodeHookFuncType {
 // Validate enforces required fields and invariants.
 func (c *Config) Validate() error {
 	var errs []string
+	if _, err := clientip.Parse(c.Server.TrustedProxies); err != nil {
+		errs = append(errs, err.Error())
+	}
 	if c.Server.Addr == "" {
 		errs = append(errs, "server.addr is required")
 	}
