@@ -3,6 +3,7 @@ package resp
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -34,6 +35,7 @@ type Options struct {
 	DialTimeout  time.Duration
 	ReadTimeout  time.Duration
 	WriteTimeout time.Duration
+	TLSConfig    *tls.Config
 }
 
 // Client is a bounded-pool RESP2 client. Connections dial lazily on first use.
@@ -63,12 +65,21 @@ func NewClient(opts Options) *Client {
 	if opts.WriteTimeout == 0 {
 		opts.WriteTimeout = defaultWriteTimeout
 	}
+	if opts.TLSConfig != nil {
+		opts.TLSConfig = opts.TLSConfig.Clone()
+	}
 	return &Client{opts: opts, sem: make(chan struct{}, opts.PoolSize)}
 }
 
-// Options returns the effective options (after defaults are applied), for
-// introspection and tests.
-func (c *Client) Options() Options { return c.opts }
+// Options returns a copy of the effective options (after defaults are applied),
+// for introspection and tests.
+func (c *Client) Options() Options {
+	o := c.opts
+	if o.TLSConfig != nil {
+		o.TLSConfig = o.TLSConfig.Clone()
+	}
+	return o
+}
 
 type conn struct {
 	nc net.Conn
@@ -102,7 +113,15 @@ func (c *Client) dial(ctx context.Context) (*conn, error) {
 	if c.opts.DialTimeout > 0 {
 		d.Timeout = c.opts.DialTimeout
 	}
-	nc, err := d.DialContext(ctx, "tcp", c.opts.Addr)
+	var (
+		nc  net.Conn
+		err error
+	)
+	if c.opts.TLSConfig != nil {
+		nc, err = (&tls.Dialer{NetDialer: &d, Config: c.opts.TLSConfig}).DialContext(ctx, "tcp", c.opts.Addr)
+	} else {
+		nc, err = d.DialContext(ctx, "tcp", c.opts.Addr)
+	}
 	if err != nil {
 		return nil, err
 	}

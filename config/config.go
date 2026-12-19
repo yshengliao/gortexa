@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"net/url"
 	"os"
 	"reflect"
 	"strings"
@@ -81,6 +82,13 @@ type AuthConfig struct {
 	// service A is rejected by service B). Empty keeps aud unchecked.
 	Audience string        `koanf:"audience"`
 	TTL      time.Duration `koanf:"ttl"`
+	// RequireIAT requires tokens to carry an iat claim and rejects tokens
+	// issued in the future beyond the verifier's clock-skew leeway. Default
+	// false for backwards compatibility.
+	RequireIAT bool `koanf:"require_iat"`
+	// MaxTokenAge caps token age (now - iat) when positive, even if exp is
+	// still ahead. Setting a positive max age implies RequireIAT.
+	MaxTokenAge time.Duration `koanf:"max_token_age"`
 }
 
 type DBConfig struct {
@@ -89,7 +97,9 @@ type DBConfig struct {
 }
 
 type CacheConfig struct {
-	Driver   string `koanf:"driver"` // "memory" (default, no external service) | "redis"
+	Driver string `koanf:"driver"` // "memory" (default, no external service) | "redis"
+	// Addr is host:port, redis://..., or rediss://... for TLS. Prefer setting
+	// Password separately rather than embedding credentials in Addr.
 	Addr     string `koanf:"addr"`
 	Password Secret `koanf:"password"`
 	DB       int    `koanf:"db"`
@@ -97,16 +107,26 @@ type CacheConfig struct {
 	// built-in default (5s dial, 3s read/write, 10-conn pool), so operators can
 	// shorten timeouts to fail fast behind a load balancer or size the pool for a
 	// busy service without the framework hard-coding either.
-	DialTimeout  time.Duration `koanf:"dial_timeout"`
-	ReadTimeout  time.Duration `koanf:"read_timeout"`
-	WriteTimeout time.Duration `koanf:"write_timeout"`
-	PoolSize     int           `koanf:"pool_size"`
+	DialTimeout  time.Duration  `koanf:"dial_timeout"`
+	ReadTimeout  time.Duration  `koanf:"read_timeout"`
+	WriteTimeout time.Duration  `koanf:"write_timeout"`
+	PoolSize     int            `koanf:"pool_size"`
+	TLS          CacheTLSConfig `koanf:"tls"`
 	// MaxEntries bounds the memory driver. The default backend is per-process
 	// and used to grow without limit, so a handler caching per-request-derived
 	// keys (per user, per query) let a client grow the heap until OOM. When the
 	// cache is full a Set evicts an existing entry (expired ones first). Zero
 	// means the default (100000); a negative value removes the bound.
 	MaxEntries int `koanf:"max_entries"`
+}
+
+// CacheTLSConfig configures TLS for the redis cache driver. All fields
+// default off so plaintext connections remain unchanged unless opted in.
+type CacheTLSConfig struct {
+	Enabled            bool   `koanf:"enabled"`
+	ServerName         string `koanf:"server_name"`
+	CAFile             string `koanf:"ca_file"`
+	InsecureSkipVerify bool   `koanf:"insecure_skip_verify"`
 }
 
 type MQConfig struct {
@@ -168,9 +188,13 @@ func defaults() map[string]any {
 		"server.reflection":                 false,
 		"auth.issuer":                       "gortexa",
 		"auth.ttl":                          "1h",
+		"auth.require_iat":                  false,
+		"auth.max_token_age":                "0s",
 		"db.max_conns":                      10,
 		"cache.driver":                      "memory", // in-memory default; "redis" opts in to a distributed cache
 		"cache.addr":                        "localhost:6379",
+		"cache.tls.enabled":                 false,
+		"cache.tls.insecure_skip_verify":    false,
 		"cache.max_entries":                 100000,
 		"mq.driver":                         "nats",
 		"log.level":                         "info",
@@ -269,7 +293,34 @@ func BuildUnvalidated(opts ...Option) (*Config, error) {
 	}); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
 	}
+	if err := c.Cache.extractURLPassword(); err != nil {
+		return nil, err
+	}
 	return &c, nil
+}
+
+// Keep credentials in Secret so dumping the loaded config cannot expose them.
+// Addr remains a string for callers that supply a plain host and port.
+func (c *CacheConfig) extractURLPassword() error {
+	if !strings.Contains(c.Addr, "@") {
+		return nil
+	}
+	u, err := url.Parse(strings.TrimSpace(c.Addr))
+	if err != nil || (u.Scheme != "redis" && u.Scheme != "rediss") || u.Hostname() == "" || u.User == nil {
+		return errors.New("config: invalid Redis URL in cache.addr")
+	}
+	if name := u.User.Username(); name != "" && name != "default" {
+		return errors.New("config: cache.addr only supports the default Redis user")
+	}
+	if password, _ := u.User.Password(); password != "" {
+		if c.Password != "" && c.Password.Reveal() != password {
+			return errors.New("config: cache.password conflicts with password in cache.addr")
+		}
+		c.Password = Secret(password)
+	}
+	u.User = nil
+	c.Addr = u.String()
+	return nil
 }
 
 // stringToTrimmedSlice splits a comma list into a slice, trimming each entry
@@ -380,6 +431,24 @@ func (c *Config) Validate() error {
 	// blanking GORTEXA_AUTH__ISSUER.
 	if strings.TrimSpace(c.Auth.Issuer) == "" {
 		errs = append(errs, "auth.issuer is required")
+	}
+	if c.Auth.MaxTokenAge < 0 {
+		errs = append(errs, "auth.max_token_age must not be negative")
+	}
+	cacheAddr := strings.TrimSpace(c.Cache.Addr)
+	schemeTLS := strings.HasPrefix(strings.ToLower(cacheAddr), "rediss://")
+	schemePlain := strings.HasPrefix(strings.ToLower(cacheAddr), "redis://")
+	serverName := strings.TrimSpace(c.Cache.TLS.ServerName)
+	caFile := strings.TrimSpace(c.Cache.TLS.CAFile)
+	if schemePlain && c.Cache.TLS.Enabled {
+		errs = append(errs, "cache.addr uses plaintext redis:// scheme while cache.tls.enabled is true; use rediss:// or host:port")
+	}
+	if !c.Cache.TLS.Enabled && !schemeTLS &&
+		(serverName != "" || caFile != "" || c.Cache.TLS.InsecureSkipVerify) {
+		errs = append(errs, "cache.tls options require cache.tls.enabled or a rediss:// addr")
+	}
+	if c.Cache.TLS.InsecureSkipVerify && (serverName != "" || caFile != "") {
+		errs = append(errs, "cache.tls.insecure_skip_verify cannot be combined with server_name or ca_file")
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config: %s", strings.Join(errs, "; "))

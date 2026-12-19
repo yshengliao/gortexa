@@ -18,14 +18,21 @@ auth:
   issuer: "gortexa"
   # audience: "myapp"  # optional; isolates services sharing a secret+issuer (aud claim required when set)
   ttl: 1h
+  # require_iat: false   # optional; require iat claim and reject future iat past 60s leeway
+  # max_token_age: 24h   # optional; reject tokens older than max_token_age (implies require_iat)
 
 cache:
   # driver "memory" (default) is a process-local in-memory cache — no external
   # service, so the app runs without Redis. It is per-instance (not shared
   # across replicas); use "redis" for a distributed cache. addr/password/db and
-  # the *_timeout / pool_size tunables apply only to the redis driver.
+  # the *_timeout / pool_size / tls tunables apply only to the redis driver.
   driver: "memory"
-  # addr: "localhost:6379"
+  # addr: "localhost:6379"  # or "rediss://host:6379/0" to enable TLS automatically
+  # tls:
+  #   enabled: false
+  #   server_name: ""
+  #   ca_file: ""
+  #   insecure_skip_verify: false  # dev-only; logs a warning when true
 
 mq:
   # driver "nats" (default) is core NATS: at-most-once, no redelivery.

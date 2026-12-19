@@ -25,6 +25,15 @@ import (
 // client-facing message.
 var ErrExpiredToken = errors.New("token expired")
 
+// ErrMissingIssuedAt, ErrFutureIssuedAt and ErrTokenTooOld tag optional iat
+// validation failures as non-serialized causes so metrics can attribute the
+// denial reason while keeping the client-facing message generic.
+var (
+	ErrMissingIssuedAt = errors.New("missing issued-at claim")
+	ErrFutureIssuedAt  = errors.New("token issued in the future")
+	ErrTokenTooOld     = errors.New("token exceeds max age")
+)
+
 // minSecretBytes is the minimum HS256 secret length. Config validation enforces
 // the same bound at startup; NewVerifier re-checks it so the verifier can never
 // be built with a weak key regardless of how it's constructed.
@@ -52,10 +61,55 @@ type Claims struct {
 // Verifier (NewKeySetVerifier) only verifies RS256/ES256, since it holds no
 // private key.
 type Verifier struct {
-	secret   []byte
-	keys     *KeySet
-	issuer   string
-	audience string
+	secret          []byte
+	keys            *KeySet
+	issuer          string
+	audience        string
+	requireIssuedAt bool
+	maxTokenAge     time.Duration
+}
+
+type verifierOptions struct {
+	requireIssuedAt bool
+	maxTokenAge     time.Duration
+	maxAgeSet       bool
+}
+
+// VerifierOption configures optional verification rules on Verifier.
+type VerifierOption func(*verifierOptions)
+
+// WithIssuedAt requires an iat claim to be present and rejects tokens issued in
+// the future beyond the clock-skew leeway.
+func WithIssuedAt() VerifierOption {
+	return func(o *verifierOptions) {
+		o.requireIssuedAt = true
+	}
+}
+
+// WithMaxTokenAge rejects tokens whose age (now - iat) exceeds d, even when exp
+// is still in the future. The bound is strict (no clock-skew leeway is added
+// to d), and enabling a max age implies WithIssuedAt.
+func WithMaxTokenAge(d time.Duration) VerifierOption {
+	return func(o *verifierOptions) {
+		o.maxAgeSet = true
+		o.maxTokenAge = d
+		if d > 0 {
+			o.requireIssuedAt = true
+		}
+	}
+}
+
+func resolveVerifierOptions(opts []VerifierOption) (verifierOptions, error) {
+	var o verifierOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&o)
+		}
+	}
+	if o.maxAgeSet && o.maxTokenAge <= 0 {
+		return verifierOptions{}, errors.New("auth: max token age must be positive")
+	}
+	return o, nil
 }
 
 // NewVerifier builds a Verifier with its own copy of the HS256 secret (so a
@@ -65,14 +119,30 @@ type Verifier struct {
 // requires it, so a token minted for service A is rejected by service B.
 // Without it, issuer alone provides no cross-service isolation.
 func NewVerifier(secret []byte, issuer string, audience ...string) (*Verifier, error) {
+	var aud string
+	if len(audience) > 0 {
+		aud = audience[0]
+	}
+	return NewVerifierWithOptions(secret, issuer, aud)
+}
+
+// NewVerifierWithOptions builds an HS256 Verifier configured with optional
+// verification rules such as WithIssuedAt and WithMaxTokenAge.
+func NewVerifierWithOptions(secret []byte, issuer, audience string, opts ...VerifierOption) (*Verifier, error) {
 	if len(secret) < minSecretBytes {
 		return nil, fmt.Errorf("auth: verifier secret must be at least %d bytes", minSecretBytes)
 	}
-	v := &Verifier{secret: append([]byte(nil), secret...), issuer: issuer}
-	if len(audience) > 0 {
-		v.audience = audience[0]
+	o, err := resolveVerifierOptions(opts)
+	if err != nil {
+		return nil, err
 	}
-	return v, nil
+	return &Verifier{
+		secret:          append([]byte(nil), secret...),
+		issuer:          issuer,
+		audience:        audience,
+		requireIssuedAt: o.requireIssuedAt,
+		maxTokenAge:     o.maxTokenAge,
+	}, nil
 }
 
 // NewKeySetVerifier builds a verification-only Verifier that accepts RS256 and
@@ -80,14 +150,30 @@ func NewVerifier(secret []byte, issuer string, audience ...string) (*Verifier, e
 // holding only public keys cannot mint tokens, so one compromised verifier
 // cannot forge tokens for the others, which a shared HS256 secret allows.
 func NewKeySetVerifier(keys *KeySet, issuer string, audience ...string) (*Verifier, error) {
+	var aud string
+	if len(audience) > 0 {
+		aud = audience[0]
+	}
+	return NewKeySetVerifierWithOptions(keys, issuer, aud)
+}
+
+// NewKeySetVerifierWithOptions builds a key-set Verifier configured with
+// optional verification rules such as WithIssuedAt and WithMaxTokenAge.
+func NewKeySetVerifierWithOptions(keys *KeySet, issuer, audience string, opts ...VerifierOption) (*Verifier, error) {
 	if keys == nil {
 		return nil, errors.New("auth: key set is nil")
 	}
-	v := &Verifier{keys: keys, issuer: issuer}
-	if len(audience) > 0 {
-		v.audience = audience[0]
+	o, err := resolveVerifierOptions(opts)
+	if err != nil {
+		return nil, err
 	}
-	return v, nil
+	return &Verifier{
+		keys:            keys,
+		issuer:          issuer,
+		audience:        audience,
+		requireIssuedAt: o.requireIssuedAt,
+		maxTokenAge:     o.maxTokenAge,
+	}, nil
 }
 
 // MustNewVerifier builds a Verifier or panics. Intended for startup and test
@@ -151,14 +237,29 @@ func (v *Verifier) Verify(tokenStr string) (*Claims, error) {
 	if v.audience != "" {
 		opts = append(opts, jwt.WithAudience(v.audience))
 	}
+	checkIAT := v.requireIssuedAt || v.maxTokenAge > 0
+	if checkIAT {
+		opts = append(opts, jwt.WithIssuedAt())
+	}
 	tok, err := jwt.ParseWithClaims(tokenStr, &claims, v.keyFunc, opts...)
 	if err != nil || !tok.Valid {
-		// Keep the client message generic, but tag an expired token (as the
-		// non-serialized cause) so the interceptor can report reason="expired".
+		// Keep the client message generic, but tag known failure causes (as
+		// non-serialized causes) so the interceptor can report specific reasons.
 		if err != nil && errors.Is(err, jwt.ErrTokenExpired) {
 			return nil, apperr.Wrap(apperr.CatUnauthenticated, "invalid or expired token", ErrExpiredToken)
 		}
+		if err != nil && errors.Is(err, jwt.ErrTokenUsedBeforeIssued) {
+			return nil, apperr.Wrap(apperr.CatUnauthenticated, "invalid or expired token", ErrFutureIssuedAt)
+		}
 		return nil, apperr.New(apperr.CatUnauthenticated, "invalid or expired token")
+	}
+	if checkIAT {
+		if claims.IssuedAt == nil {
+			return nil, apperr.Wrap(apperr.CatUnauthenticated, "invalid or expired token", ErrMissingIssuedAt)
+		}
+		if v.maxTokenAge > 0 && claims.IssuedAt.Before(time.Now().Add(-v.maxTokenAge)) {
+			return nil, apperr.Wrap(apperr.CatUnauthenticated, "invalid or expired token", ErrTokenTooOld)
+		}
 	}
 	return &claims, nil
 }

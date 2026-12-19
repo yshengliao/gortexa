@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -20,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -415,5 +417,86 @@ func TestNewVerifierJWKS(t *testing.T) {
 	}
 	if _, err := newVerifier(ctx, config.AuthConfig{JWTSecret: "short", Issuer: "gortexa"}); err == nil {
 		t.Fatal("a short HS256 secret should fail startup")
+	}
+}
+
+// TestNewVerifierIATConfig pins that newVerifier wires auth.require_iat and
+// auth.max_token_age into both the HS256 and JWKS verifier paths.
+func TestNewVerifierIATConfig(t *testing.T) {
+	ctx := context.Background()
+	sec := "0123456789abcdef0123456789abcdef"
+
+	tokNoIAT, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": "u",
+		"iss": "gortexa",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	}).SignedString([]byte(sec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vReq, err := newVerifier(ctx, config.AuthConfig{
+		JWTSecret:  config.Secret(sec),
+		Issuer:     "gortexa",
+		RequireIAT: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vReq.Verify(tokNoIAT); !errors.Is(err, auth.ErrMissingIssuedAt) {
+		t.Fatalf("HS256 RequireIAT verify err = %v, want ErrMissingIssuedAt", err)
+	}
+
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := k.PublicKey.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc := base64.RawURLEncoding.EncodeToString
+	body, err := json.Marshal(map[string]any{"keys": []map[string]string{
+		{"kty": "EC", "kid": "k1", "crv": "P-256", "x": enc(b[1:33]), "y": enc(b[33:])},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	defer srv.Close()
+
+	vAge, err := newVerifier(ctx, config.AuthConfig{
+		JWKSURL:     srv.URL,
+		Issuer:      "gortexa",
+		MaxTokenAge: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecTok := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{
+		"sub": "u",
+		"iss": "gortexa",
+		"iat": time.Now().Add(-2 * time.Hour).Unix(),
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	ecTok.Header["kid"] = "k1"
+	signedEC, err := ecTok.SignedString(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vAge.Verify(signedEC); !errors.Is(err, auth.ErrTokenTooOld) {
+		t.Fatalf("JWKS MaxTokenAge verify err = %v, want ErrTokenTooOld", err)
+	}
+	ecNoIAT := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{
+		"sub": "u",
+		"iss": "gortexa",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	ecNoIAT.Header["kid"] = "k1"
+	signedECNoIAT, err := ecNoIAT.SignedString(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vAge.Verify(signedECNoIAT); !errors.Is(err, auth.ErrMissingIssuedAt) {
+		t.Fatalf("JWKS MaxTokenAge without iat err = %v, want ErrMissingIssuedAt", err)
 	}
 }
