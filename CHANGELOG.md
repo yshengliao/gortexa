@@ -11,6 +11,8 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.28.6] - 2026-12-20
+
 ### Security
 
 - toolchain: bump `go.mod` and `tools/go.mod` `toolchain` to `go1.27.5` and refresh
@@ -26,7 +28,7 @@ touches it names the api version it needs.
 
 - deps: fold Dependabot updates for `koanf/parsers/dotenv` `v1.1.3` (#146),
   `alicebob/miniredis/v2` `v2.40.0` (#147), `nats-io/nats.go` `v1.55.0` (#148),
-  `go.yaml.in/yaml/v3` `v3.0.6`, `grpc-gateway/v2` `v2.34.0`, and
+  `go.yaml.in/yaml/v3` `v3.0.6` (#145), `grpc-gateway/v2` `v2.34.0`, and
   `google.golang.org/grpc` `v1.85.0` (#150), updating `client/http_test.go` for
   `otelhttp v0.73.0`.
 - ci: add a daily scheduled `vuln` job (`0 6 * * *`) in `.github/workflows/ci.yml`
@@ -289,6 +291,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.4...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.6...HEAD
+[0.28.6]: https://github.com/yshengliao/gortexa/compare/v0.28.5...v0.28.6
+[0.28.5]: https://github.com/yshengliao/gortexa/compare/v0.28.4...v0.28.5
 [0.28.4]: https://github.com/yshengliao/gortexa/compare/v0.28.3...v0.28.4
 [0.28.3]: https://github.com/yshengliao/gortexa/compare/v0.28.2...v0.28.3
