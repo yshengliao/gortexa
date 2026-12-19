@@ -256,6 +256,38 @@ reboot, and verify the running kernel, including hosts running containers.
   disable the rate limiter (`cmd/server/main.go`) in that topology, or enforce
   limits at the proxy where the real client IP is visible.
 
+### Redis TLS and JWT age limits
+
+Both controls are opt-in. The sample configuration in [etc/config.yaml](etc/config.yaml)
+keeps the in-memory cache and leaves token age checks off.
+
+- For Redis, use `cache.driver: redis` with a `rediss://host:6379/0` address,
+  or set `cache.tls.enabled: true` with a plain host and port. TLS requires
+  version 1.2 or later. Use `cache.tls.server_name` for the certificate name
+  and `cache.tls.ca_file` for a private CA bundle. Keep
+  `cache.tls.insecure_skip_verify` off outside development. Prefer
+  `cache.password` over credentials in a URL, especially in struct literals.
+- Set `auth.require_iat: true` to require an issued-at claim and reject times
+  more than 60 seconds ahead. A positive `auth.max_token_age` such as `24h`
+  also requires the claim and applies a strict age limit even before expiry.
+  For library use, pass `auth.WithIssuedAt()` or `auth.WithMaxTokenAge(d)` to
+  `auth.NewVerifierWithOptions` or `auth.NewKeySetVerifierWithOptions`.
+
+<details>
+<summary>繁體中文設定說明</summary>
+
+兩項功能預設皆關閉。Redis 可使用 `rediss://host:6379/0`，或搭配主機名稱與連接埠設定
+`cache.tls.enabled: true`，最低支援 TLS 1.2。私有 CA 可使用 `cache.tls.ca_file`，
+憑證名稱可用 `cache.tls.server_name` 指定。密碼建議獨立放在 `cache.password`，
+正式環境請勿啟用 `cache.tls.insecure_skip_verify`。
+
+啟用 `auth.require_iat` 後，JWT 必須包含簽發時間，且不得超前超過 60 秒。
+設定 `auth.max_token_age: 24h` 也會要求簽發時間，並嚴格拒絕已簽發超過 24 小時的
+token，即使尚未過期。程式可透過上述兩種建構函式傳入 `auth.WithIssuedAt()` 或
+`auth.WithMaxTokenAge(d)`。
+
+</details>
+
 ## Performance
 
 Freshly measured on an **Apple M1** (`go1.26.5`, `darwin/arm64`) with

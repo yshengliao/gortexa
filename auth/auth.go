@@ -257,7 +257,7 @@ func (v *Verifier) Verify(tokenStr string) (*Claims, error) {
 		if claims.IssuedAt == nil {
 			return nil, apperr.Wrap(apperr.CatUnauthenticated, "invalid or expired token", ErrMissingIssuedAt)
 		}
-		if v.maxTokenAge > 0 && claims.IssuedAt.Time.Before(time.Now().Add(-v.maxTokenAge)) {
+		if v.maxTokenAge > 0 && claims.IssuedAt.Before(time.Now().Add(-v.maxTokenAge)) {
 			return nil, apperr.Wrap(apperr.CatUnauthenticated, "invalid or expired token", ErrTokenTooOld)
 		}
 	}

@@ -94,3 +94,30 @@ func TestSecretMarshalText(t *testing.T) {
 		t.Fatalf("empty secret MarshalText = %q, want empty", txt)
 	}
 }
+
+func TestRedisURLPasswordMaskedOnLoad(t *testing.T) {
+	cfg, err := config.BuildUnvalidated(config.WithEnviron(func() []string {
+		return []string{"GORTEXA_CACHE__ADDR=rediss://default:sample%40marker@localhost:6380/2"}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("marker")) || strings.Contains(fmt.Sprintf("%#v", cfg.Cache), "marker") {
+		t.Fatal("Redis URL credentials leaked in configuration output")
+	}
+	if cfg.Cache.Addr != "rediss://localhost:6380/2" || cfg.Cache.Password.Reveal() != "sample@marker" {
+		t.Fatal("Redis URL did not preserve transport, database and decoded password")
+	}
+	for _, addr := range []string{"rediss://:marker@localhost:6379", "redis://:marker%ZZ@localhost", "redis://other:marker@localhost"} {
+		_, err := config.BuildUnvalidated(config.WithEnviron(func() []string {
+			return []string{"GORTEXA_CACHE__ADDR=" + addr, "GORTEXA_CACHE__PASSWORD=separate"}
+		}))
+		if err == nil || strings.Contains(err.Error(), "marker") || strings.Contains(err.Error(), "separate") {
+			t.Fatal("expected a credential-safe error for invalid or conflicting Redis URL credentials")
+		}
+	}
+}

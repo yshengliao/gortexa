@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"net/url"
 	"os"
 	"reflect"
 	"strings"
@@ -292,7 +293,34 @@ func BuildUnvalidated(opts ...Option) (*Config, error) {
 	}); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
 	}
+	if err := c.Cache.extractURLPassword(); err != nil {
+		return nil, err
+	}
 	return &c, nil
+}
+
+// Keep credentials in Secret so dumping the loaded config cannot expose them.
+// Addr remains a string for callers that supply a plain host and port.
+func (c *CacheConfig) extractURLPassword() error {
+	if !strings.Contains(c.Addr, "@") {
+		return nil
+	}
+	u, err := url.Parse(strings.TrimSpace(c.Addr))
+	if err != nil || (u.Scheme != "redis" && u.Scheme != "rediss") || u.Hostname() == "" || u.User == nil {
+		return errors.New("config: invalid Redis URL in cache.addr")
+	}
+	if name := u.User.Username(); name != "" && name != "default" {
+		return errors.New("config: cache.addr only supports the default Redis user")
+	}
+	if password, _ := u.User.Password(); password != "" {
+		if c.Password != "" && c.Password.Reveal() != password {
+			return errors.New("config: cache.password conflicts with password in cache.addr")
+		}
+		c.Password = Secret(password)
+	}
+	u.User = nil
+	c.Addr = u.String()
+	return nil
 }
 
 // stringToTrimmedSlice splits a comma list into a slice, trimming each entry

@@ -27,8 +27,7 @@ type redisCache struct {
 }
 
 // NewRedis builds a Redis-backed cache from config, using the in-tree RESP
-// client (no third-party Redis dependency). It does no I/O — connections dial
-// lazily on first use.
+// client. It reads a configured CA file at setup and dials on first use.
 func NewRedis(cfg config.CacheConfig) (Cache, error) {
 	if cfg.PoolSize < 0 {
 		return nil, apperr.New(apperr.CatInvalidArgument, "cache.pool_size must not be negative")
