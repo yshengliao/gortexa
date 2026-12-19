@@ -113,3 +113,50 @@ func TestDefaultGRPCFirstMessageTimeout(t *testing.T) {
 		t.Fatalf("server.grpc_first_message_timeout default = %v, want 30s", cfg.Server.GRPCFirstMessageTimeout)
 	}
 }
+
+func TestCacheTLSConfigEnvAndValidation(t *testing.T) {
+	cfg := config.MustBuild(config.WithEnviron(func() []string {
+		return []string{
+			"GORTEXA_AUTH__JWT_SECRET=" + validSecret,
+			"GORTEXA_CACHE__DRIVER=redis",
+			"GORTEXA_CACHE__ADDR=redis.internal:6380",
+			"GORTEXA_CACHE__TLS__ENABLED=true",
+			"GORTEXA_CACHE__TLS__SERVER_NAME=redis.example.com",
+			"GORTEXA_CACHE__TLS__CA_FILE=/etc/ssl/redis-ca.pem",
+			"GORTEXA_CACHE__TLS__INSECURE_SKIP_VERIFY=false",
+		}
+	}))
+	if !cfg.Cache.TLS.Enabled || cfg.Cache.TLS.ServerName != "redis.example.com" || cfg.Cache.TLS.CAFile != "/etc/ssl/redis-ca.pem" {
+		t.Fatalf("unexpected cache.tls config: %+v", cfg.Cache.TLS)
+	}
+
+	// rediss:// enables TLS without setting cache.tls.enabled.
+	redissCfg := config.MustBuild(config.WithEnviron(func() []string {
+		return []string{
+			"GORTEXA_AUTH__JWT_SECRET=" + validSecret,
+			"GORTEXA_CACHE__DRIVER=redis",
+			"GORTEXA_CACHE__ADDR=rediss://redis.internal:6380",
+			"GORTEXA_CACHE__TLS__CA_FILE=/etc/ssl/redis-ca.pem",
+		}
+	}))
+	if redissCfg.Cache.TLS.CAFile != "/etc/ssl/redis-ca.pem" {
+		t.Fatalf("expected rediss:// with ca_file to validate")
+	}
+
+	// Orphan TLS fields without enabled or rediss://, scheme conflicts, or insecure_skip_verify + CA/ServerName must fail Validate.
+	for _, env := range [][]string{
+		{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_CACHE__TLS__CA_FILE=/tmp/ca.pem"},
+		{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_CACHE__TLS__SERVER_NAME=redis.internal"},
+		{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_CACHE__TLS__INSECURE_SKIP_VERIFY=true"},
+		{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_CACHE__ADDR=redis://127.0.0.1:6379", "GORTEXA_CACHE__TLS__ENABLED=true"},
+		{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_CACHE__ADDR=rediss://127.0.0.1:6379", "GORTEXA_CACHE__TLS__INSECURE_SKIP_VERIFY=true", "GORTEXA_CACHE__TLS__CA_FILE=/tmp/ca.pem"},
+	} {
+		c, err := config.BuildUnvalidated(config.WithEnviron(func() []string { return env }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Validate(); err == nil {
+			t.Fatalf("Validate() accepted invalid cache.tls config %v", env)
+		}
+	}
+}
