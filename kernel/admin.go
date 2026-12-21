@@ -23,6 +23,7 @@ const (
 type extraListenerSpec struct {
 	lis     net.Listener
 	handler http.Handler
+	config  *HTTPServerConfig
 	addr    string
 	admin   bool // built-in admin health listener (drives AdminAddr)
 }
@@ -51,10 +52,29 @@ func WithExtraListener(lis net.Listener, h http.Handler) Option {
 	}
 }
 
+// HTTPServerConfig sets budgets for one extra HTTP listener. Zero values
+// preserve WithExtraListener defaults (5s for headers, 60s idle, no read or
+// write deadline, net/http default header size). Negative values are invalid.
+type HTTPServerConfig struct {
+	ReadHeaderTimeout time.Duration
+	ReadTimeout       time.Duration
+	WriteTimeout      time.Duration
+	IdleTimeout       time.Duration
+	MaxHeaderBytes    int
+}
+
+// WithExtraListenerConfig is WithExtraListener with explicit server budgets.
+// Supply a non-nil handler and disable MPTCP before binding lis.
+func WithExtraListenerConfig(lis net.Listener, h http.Handler, cfg HTTPServerConfig) Option {
+	return func(a *appConfig) {
+		a.extraListeners = append(a.extraListeners, extraListenerSpec{lis: lis, handler: h, config: &cfg})
+	}
+}
+
 // WithAdminListener binds addr as a separate plain-HTTP/1.1 ops port serving
 // only /healthz and /readyz, so liveness/readiness probes can target a private
-// port distinct from the public gRPC/HTTP/MCP port. The main h2c port (which
-// also serves these endpoints) is unchanged. Opt-in; if the bind fails, Run
+// port distinct from the public gRPC/HTTP/MCP port. The main port serves these endpoints by
+// default unless WithHTTPHandler takes ownership. Opt-in; if the bind fails, Run
 // returns the error. Use AdminAddr to discover the bound port (e.g. with :0).
 // Repeated use is rejected by New: two admin listeners both write adminAddrV as
 // they bind, so AdminAddr would report whichever won the race.

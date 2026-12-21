@@ -51,6 +51,8 @@ type App struct {
 	log          *slog.Logger
 	health       *health.Registry
 	grpcSrv      *grpc.Server
+	httpHandler  http.Handler
+	httpOnly     bool
 	gateway      http.Handler
 	mcp          http.Handler
 	httpWrap     func(http.Handler) http.Handler
@@ -76,17 +78,19 @@ type App struct {
 type Option func(*appConfig)
 
 type appConfig struct {
-	cfg             *config.Config
-	log             *slog.Logger
-	interceptors    *interceptor.Set
-	noInterceptors  bool
-	statsHandler    stats.Handler
-	gateway         http.Handler
-	mcp             http.Handler
-	httpWrap        func(http.Handler) http.Handler
-	shutdownFns     []func(context.Context) error
-	extraServerOpts []grpc.ServerOption
-	extraListeners  []extraListenerSpec
+	cfg              *config.Config
+	log              *slog.Logger
+	interceptors     *interceptor.Set
+	noInterceptors   bool
+	statsHandler     stats.Handler
+	httpHandler      http.Handler
+	httpHandlerCount int
+	gateway          http.Handler
+	mcp              http.Handler
+	httpWrap         func(http.Handler) http.Handler
+	shutdownFns      []func(context.Context) error
+	extraServerOpts  []grpc.ServerOption
+	extraListeners   []extraListenerSpec
 }
 
 func WithConfig(c *config.Config) Option { return func(a *appConfig) { a.cfg = c } }
@@ -105,13 +109,26 @@ func WithInterceptors(s interceptor.Set) Option {
 // recover, request-id, logger, load shedding, rate limiting, circuit breaker,
 // authentication or validation. It exists so that opting out is a decision a
 // reader can see, rather than the accident of leaving WithInterceptors off.
-// Anything served this way must be unreachable from an untrusted network.
+// Keep unguarded gRPC off untrusted networks. WithHTTPHandler routes the
+// entire main port through the application's own HTTP protections in this mode.
 func WithoutInterceptors() Option {
 	return func(a *appConfig) { a.noInterceptors = true }
 }
 func WithStatsHandler(h stats.Handler) Option { return func(a *appConfig) { a.statsHandler = h } }
 func WithGateway(h http.Handler) Option       { return func(a *appConfig) { a.gateway = h } }
 func WithMCPHandler(h http.Handler) Option    { return func(a *appConfig) { a.mcp = h } }
+
+// WithHTTPHandler gives h every HTTP path, including /healthz, /readyz and
+// /mcp. Use WithAdminListener for private probes. WithInterceptors preserves
+// native gRPC dispatch before h. WithoutInterceptors routes all requests to h,
+// including gRPC-shaped requests, so even gRPC health cannot bypass h.
+// The caller must protect h. Gateway and MCP handlers cannot be combined with it.
+func WithHTTPHandler(h http.Handler) Option {
+	return func(a *appConfig) {
+		a.httpHandlerCount++
+		a.httpHandler = h
+	}
+}
 
 // WithHTTPWrap wraps the main port's handler. Repeated use composes rather than
 // replaces: the middleware from the first call ends up innermost, so wraps nest
@@ -171,6 +188,14 @@ func New(opts ...Option) (*App, error) {
 	if ac.interceptors != nil && ac.noInterceptors {
 		return nil, fmt.Errorf("kernel: WithInterceptors and WithoutInterceptors are mutually exclusive")
 	}
+	if ac.httpHandlerCount > 0 {
+		if ac.httpHandlerCount > 1 || ac.httpHandler == nil {
+			return nil, fmt.Errorf("kernel: WithHTTPHandler requires exactly one non-nil handler")
+		}
+		if ac.gateway != nil || ac.mcp != nil {
+			return nil, fmt.Errorf("kernel: WithHTTPHandler conflicts with WithGateway and WithMCPHandler")
+		}
+	}
 	if ac.cfg == nil {
 		ac.cfg = &config.Config{Server: config.ServerConfig{
 			Addr:            ":8080",
@@ -189,6 +214,9 @@ func New(opts ...Option) (*App, error) {
 			ReadHeaderTimeout:       5 * time.Second,
 			GRPCFirstMessageTimeout: defaultGRPCFirstMessageTimeout,
 		}}
+	}
+	if ac.cfg.Server.MaxHeaderBytes < 0 {
+		return nil, fmt.Errorf("kernel: server.max_header_bytes must not be negative")
 	}
 	if ac.log == nil {
 		ac.log = slog.Default()
@@ -217,6 +245,8 @@ func New(opts ...Option) (*App, error) {
 		cfg:         ac.cfg,
 		log:         ac.log,
 		health:      health.NewRegistry(),
+		httpHandler: ac.httpHandler,
+		httpOnly:    ac.httpHandler != nil && ac.noInterceptors,
 		gateway:     ac.gateway,
 		mcp:         ac.mcp,
 		httpWrap:    ac.httpWrap,
@@ -230,6 +260,7 @@ func New(opts ...Option) (*App, error) {
 	// makes a later Serve return ErrServerClosed instead of serving forever.
 	a.httpSrv = &http.Server{
 		Protocols:         h2cProtocols(),
+		MaxHeaderBytes:    ac.cfg.Server.MaxHeaderBytes,
 		ReadTimeout:       ac.cfg.Server.ReadTimeout,
 		WriteTimeout:      ac.cfg.Server.WriteTimeout,
 		IdleTimeout:       ac.cfg.Server.IdleTimeout,
@@ -262,6 +293,23 @@ func New(opts ...Option) (*App, error) {
 			IdleTimeout:         adminIdleTimeout, // safe for any handler: only fires on an idle conn
 			MaxHeaderValueCount: http.DefaultMaxHeaderValueCount,
 		}
+		if c := spec.config; c != nil {
+			if h == nil {
+				return nil, fmt.Errorf("kernel: WithExtraListenerConfig requires a non-nil handler")
+			}
+			if c.ReadTimeout < 0 || c.WriteTimeout < 0 || c.ReadHeaderTimeout < 0 || c.IdleTimeout < 0 || c.MaxHeaderBytes < 0 {
+				return nil, fmt.Errorf("kernel: extra listener timeouts and max header bytes must not be negative")
+			}
+			if c.ReadHeaderTimeout != 0 {
+				srv.ReadHeaderTimeout = c.ReadHeaderTimeout
+			}
+			if c.IdleTimeout != 0 {
+				srv.IdleTimeout = c.IdleTimeout
+			}
+			srv.ReadTimeout = c.ReadTimeout
+			srv.WriteTimeout = c.WriteTimeout
+			srv.MaxHeaderBytes = c.MaxHeaderBytes
+		}
 		if spec.admin {
 			// The built-in admin health server serves short request/response
 			// bodies, so it takes real read/write deadlines (unlike the main h2c
@@ -293,8 +341,8 @@ func New(opts ...Option) (*App, error) {
 
 // SetGateway installs the HTTP/JSON gateway handler (built after service
 // registration, so it is a setter rather than a New option). It panics if the
-// app is already serving: serve() reads the handler once, so a later call was
-// silently discarded — and raced that read besides.
+// app uses WithHTTPHandler or is already serving. The handler is read once
+// at startup, so a later assignment would be ignored and race that read.
 func (a *App) SetGateway(h http.Handler) {
 	a.mustNotBeServing("SetGateway")
 	a.gateway = h
@@ -311,6 +359,9 @@ func (a *App) SetMCPHandler(h http.Handler) {
 // assembly, matching the fail-loud style the interceptor chain already uses for
 // a mis-assembled Set.
 func (a *App) mustNotBeServing(what string) {
+	if a.httpHandler != nil {
+		panic("kernel: " + what + " conflicts with WithHTTPHandler")
+	}
 	if a.started.Load() {
 		panic("kernel: " + what + " called after the app started serving")
 	}
@@ -352,13 +403,15 @@ func (a *App) Logger() *slog.Logger { return a.log }
 
 func (a *App) handler() http.Handler {
 	var grpcH http.Handler
-	if a.grpcSrv != nil {
+	if a.grpcSrv != nil && !a.httpOnly {
 		grpcH = withFirstMessageDeadline(a.grpcSrv, firstMessageTimeout(a.cfg.Server.GRPCFirstMessageTimeout))
 	}
-	mux := newMux(grpcH, a.mcp, a.gateway,
-		http.HandlerFunc(a.handleHealthz),
-		http.HandlerFunc(a.handleReadyz),
-	)
+	mux := a.httpHandler
+	if mux == nil {
+		mux = newMux(grpcH, a.mcp, a.gateway, http.HandlerFunc(a.handleHealthz), http.HandlerFunc(a.handleReadyz))
+	} else if grpcH != nil {
+		mux = dispatchGRPC(grpcH, mux)
+	}
 	if a.httpWrap != nil {
 		mux = a.httpWrap(mux)
 	}

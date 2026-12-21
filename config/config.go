@@ -59,6 +59,8 @@ type ServerConfig struct {
 	WriteTimeout      time.Duration `koanf:"write_timeout"`
 	IdleTimeout       time.Duration `koanf:"idle_timeout"`
 	ReadHeaderTimeout time.Duration `koanf:"read_header_timeout"`
+	// MaxHeaderBytes is the net/http header budget. Zero keeps the Go default.
+	MaxHeaderBytes int `koanf:"max_header_bytes"`
 	// GRPCFirstMessageTimeout bounds how long an external gRPC stream on the
 	// h2c port may wait for the first bytes of its request message after
 	// HEADERS. grpc-go's ServeHTTP mode reads that message before any
@@ -423,8 +425,24 @@ func rejectIntOverflow() mapstructure.DecodeHookFuncType {
 	}
 }
 
-// Validate enforces required fields and invariants.
-func (c *Config) Validate() error {
+// BuildForExternalAuth loads and validates a configuration for application-owned
+// authentication. It does not install authentication. Only the JWT credential
+// and issuer requirements are waived; explicitly supplied secrets are checked.
+func BuildForExternalAuth(opts ...Option) (*Config, error) {
+	c, err := BuildUnvalidated(opts...)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.validate(false); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// Validate enforces required fields and invariants, including JWT authentication.
+func (c *Config) Validate() error { return c.validate(true) }
+
+func (c *Config) validate(requireJWT bool) error {
 	var errs []string
 	if _, err := clientip.Parse(c.Server.TrustedProxies); err != nil {
 		errs = append(errs, err.Error())
@@ -432,11 +450,16 @@ func (c *Config) Validate() error {
 	if c.Server.Addr == "" {
 		errs = append(errs, "server.addr is required")
 	}
+	if c.Server.MaxHeaderBytes < 0 {
+		errs = append(errs, "server.max_header_bytes must not be negative")
+	}
 	switch {
 	case c.Auth.JWKSURL != "":
 		// Asymmetric verification: the secret is unused, so it is not checked.
 	case c.Auth.JWTSecret == "":
-		errs = append(errs, "auth.jwt_secret (or auth.jwks_url) is required")
+		if requireJWT {
+			errs = append(errs, "auth.jwt_secret (or auth.jwks_url) is required")
+		}
 	case c.Auth.JWTSecret.Reveal() == devPlaceholderSecret:
 		errs = append(errs, "auth.jwt_secret is the built-in dev placeholder; set a real secret via GORTEXA_AUTH__JWT_SECRET")
 	case len(c.Auth.JWTSecret) < 32:
@@ -447,7 +470,7 @@ func (c *Config) Validate() error {
 	// would accept any token minted with a shared secret regardless of its iss
 	// claim — defence-in-depth an operator should not be able to drop by
 	// blanking GORTEXA_AUTH__ISSUER.
-	if strings.TrimSpace(c.Auth.Issuer) == "" {
+	if requireJWT && strings.TrimSpace(c.Auth.Issuer) == "" {
 		errs = append(errs, "auth.issuer is required")
 	}
 	if c.Auth.MaxTokenAge < 0 {
