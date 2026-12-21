@@ -19,12 +19,24 @@ import (
 // documented caller (log.Fatal / os.Exit(1)) would report every rolling deploy
 // with an open MCP SSE stream or Health.Watch as a crash.
 func TestDrainDeadlineIsNotAServeError(t *testing.T) {
+	t.Run("separate", func(t *testing.T) { checkDrainBudget(t, 0) })
+	t.Run("shared", func(t *testing.T) { checkDrainBudget(t, 100*time.Millisecond) })
+}
+
+func checkDrainBudget(t *testing.T, total time.Duration) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{Server: config.ServerConfig{ShutdownTimeout: 200 * time.Millisecond}}
-	app, err := New(WithConfig(cfg), WithLogger(quiet()), WithoutInterceptors())
+	cfg := &config.Config{Server: config.ServerConfig{ShutdownTimeout: 200 * time.Millisecond, ShutdownTotalTimeout: total}}
+	var hookCalled bool
+	app, err := New(WithConfig(cfg), WithLogger(quiet()), WithoutInterceptors(), WithShutdownHook(func(ctx context.Context) error {
+		hookCalled = true
+		if (ctx.Err() != nil) != (total > 0) {
+			t.Errorf("unexpected hook context error %v with total %v", ctx.Err(), total)
+		}
+		return nil
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +76,9 @@ func TestDrainDeadlineIsNotAServeError(t *testing.T) {
 		t.Fatal("shutdown blocked on a hung connection")
 	}
 	<-reqDone
+	if !hookCalled {
+		t.Error("hook skipped on drain timeout")
+	}
 
 	if gotErr != nil {
 		t.Fatalf("serve() returned %v after a bounded, force-closed drain; a caller that "+

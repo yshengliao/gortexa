@@ -3,6 +3,7 @@
 server:
   addr: ":8080"
   shutdown_timeout: 20s
+  # shutdown_total_timeout: 35s  # opt-in cap across delay, drain and hooks
   # max_header_bytes: 32768  # optional; zero keeps the net/http default
   # Rate limits use the direct peer by default. Only trust proxies that
   # overwrite or append the observed peer IP in X-Forwarded-For.
