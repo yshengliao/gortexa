@@ -1,4 +1,4 @@
-// Package clientip resolves rate-limit identities without changing transport peers.
+// Package clientip resolves client identities without changing transport peers.
 package clientip
 
 import (
@@ -13,18 +13,22 @@ import (
 type Proxies []netip.Prefix
 
 func Parse(values []string) (Proxies, error) {
+	return ParseCIDRs("server.trusted_proxies", values)
+}
+
+func ParseCIDRs(field string, values []string) (Proxies, error) {
 	var proxies Proxies
 	for i, value := range values {
 		prefix, err := netip.ParsePrefix(strings.TrimSpace(value))
 		if err != nil || prefix.Bits() == 0 || prefix.Addr().Is4In6() || prefix != prefix.Masked() {
-			return nil, fmt.Errorf("server.trusted_proxies[%d] must be a canonical IPv4 or IPv6 CIDR with non-zero prefix length", i)
+			return nil, fmt.Errorf("%s[%d] must be a canonical IPv4 or IPv6 CIDR with non-zero prefix length", field, i)
 		}
 		proxies = append(proxies, prefix)
 	}
 	return proxies, nil
 }
 
-func (p Proxies) contains(addr netip.Addr) bool {
+func (p Proxies) Contains(addr netip.Addr) bool {
 	for _, prefix := range p {
 		if prefix.Contains(addr) {
 			return true
@@ -56,31 +60,37 @@ func (p Proxies) Wrap(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ip := p.resolve(r); ip.IsValid() {
+		if ip, forwarded := p.Resolve(r); forwarded && ip.IsValid() {
 			r = r.WithContext(context.WithValue(r.Context(), forwardedKey{}, ip.String()))
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
+// Resolve returns the client address and whether the peer is a trusted proxy.
+// An invalid address means the chain could not establish a client. ACLs must
+// reject it even if the proxy itself appears in the allowlist.
 // Only a trusted hop may attest to its immediate predecessor. Stop at the
 // first untrusted address, ignoring any client-supplied prefix to its left.
-func (p Proxies) resolve(r *http.Request) netip.Addr {
+func (p Proxies) Resolve(r *http.Request) (netip.Addr, bool) {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
-	if err != nil || !p.contains(peer.Addr().Unmap()) {
-		return netip.Addr{}
+	if err != nil || peer.Addr().Zone() != "" {
+		return netip.Addr{}, false
+	}
+	if addr := peer.Addr().Unmap(); !p.Contains(addr) {
+		return addr, false
 	}
 	lines := r.Header.Values("X-Forwarded-For")
 	const maxHops = 32
 	const maxBytes = 4096
 	if len(lines) > maxHops {
-		return netip.Addr{}
+		return netip.Addr{}, true
 	}
 	size := 0
 	for _, line := range lines {
 		size += len(line)
 		if size > maxBytes {
-			return netip.Addr{}
+			return netip.Addr{}, true
 		}
 	}
 	hops := 0
@@ -91,11 +101,11 @@ func (p Proxies) resolve(r *http.Request) netip.Addr {
 			at := strings.LastIndexByte(line, ',')
 			ip, err := netip.ParseAddr(strings.Trim(line[at+1:], " \t"))
 			if hops > maxHops || err != nil || ip.Zone() != "" {
-				return netip.Addr{}
+				return netip.Addr{}, true
 			}
 			ip = ip.Unmap()
-			if !p.contains(ip) {
-				return ip
+			if !p.Contains(ip) {
+				return ip, true
 			}
 			if at < 0 {
 				break
@@ -103,5 +113,5 @@ func (p Proxies) resolve(r *http.Request) netip.Addr {
 			line = line[:at]
 		}
 	}
-	return netip.Addr{}
+	return netip.Addr{}, true
 }

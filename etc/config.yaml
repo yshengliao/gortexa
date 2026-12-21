@@ -3,6 +3,7 @@
 server:
   addr: ":8080"
   shutdown_timeout: 20s
+  # max_header_bytes: 32768  # optional; zero keeps the net/http default
   # Rate limits use the direct peer by default. Only trust proxies that
   # overwrite or append the observed peer IP in X-Forwarded-For.
   # trusted_proxies: ["192.0.2.10/32", "2001:db8::10/128"]

@@ -285,6 +285,28 @@ issue. A new container image does not change the host kernel.
   still add a request ID to outbound baggage. Span string attributes are
   limited to 1,024 Unicode code points each (at most 4 KiB of UTF-8).
 
+### Plain HTTP services
+
+Use `config.BuildForExternalAuth` for applications that validate credentials
+themselves. Omit the sample JWT secret. Validate the application credentials
+before starting the server. The builder does not install an authenticator.
+
+Pair `kernel.WithHTTPHandler(h)` with `kernel.WithoutInterceptors()` to send
+every main-port request through your handler, including probe paths and
+gRPC-shaped requests. Use `WithAdminListener("127.0.0.1:9090")` for private
+health probes. With `WithInterceptors(set)`, native gRPC still dispatches first.
+Do not combine the custom handler with gateway or MCP handlers.
+
+Wrap the authenticated handler with `httpmw.AllowCIDRs`. Pass allowed client
+networks separately from `cfg.Server.TrustedProxies`. A trusted proxy must
+supply a usable forwarded client address or the middleware returns 403.
+See the [HTTP consumer integration test](kernel/http_consumer_test.go).
+
+Set `server.max_header_bytes` for the main port. Extra listeners can opt into
+independent header and timeout budgets with `kernel.WithExtraListenerConfig`.
+Disable MPTCP before binding the supplied listener. Keep write deadlines off
+for long-lived streams unless the application explicitly bounds their duration.
+
 ### Rate limiting behind a reverse proxy
 
 By default, all clients behind the same proxy share its rate-limit bucket.

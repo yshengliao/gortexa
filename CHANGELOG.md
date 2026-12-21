@@ -11,6 +11,21 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.28.9] - 2026-12-21
+
+### Added
+
+- `kernel.WithHTTPHandler` gives an application all HTTP paths. Pair it with
+  `WithoutInterceptors` for an HTTP-only main port or `WithInterceptors` to
+  keep native gRPC. Private probes remain opt-in via `WithAdminListener`.
+- `config.BuildForExternalAuth` validates application-authenticated services
+  without requiring JWT credentials or an issuer. JWT defaults are unchanged.
+- `server.max_header_bytes` sets the main HTTP header budget.
+  `kernel.WithExtraListenerConfig` sets independent timeouts and header limits.
+- `httpmw.AllowCIDRs` checks direct clients and trusted proxy chains. The
+  consumer integration test exercises bearer authentication and CIDR checks
+  over HTTP/1.1 and cleartext HTTP/2, including public and private probe paths.
+
 ## [0.28.8] - 2026-12-21
 
 ### Changed
@@ -332,7 +347,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.8...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.9...HEAD
+[0.28.9]: https://github.com/yshengliao/gortexa/compare/v0.28.8...v0.28.9
 [0.28.8]: https://github.com/yshengliao/gortexa/compare/v0.28.7...v0.28.8
 [0.28.7]: https://github.com/yshengliao/gortexa/compare/v0.28.6...v0.28.7
 [0.28.6]: https://github.com/yshengliao/gortexa/compare/v0.28.5...v0.28.6

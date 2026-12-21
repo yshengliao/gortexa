@@ -95,6 +95,10 @@ func newMux(grpcH, mcpH, gatewayH, healthz, readyz http.Handler) http.Handler {
 		root.Handle("/", http.NotFoundHandler())
 	}
 
+	return dispatchGRPC(grpcH, root)
+}
+
+func dispatchGRPC(grpcH, root http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if grpcH != nil && r.ProtoMajor == 2 && strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc") {
 			// grpcH is *grpc.Server, so this dispatches external gRPC through its
