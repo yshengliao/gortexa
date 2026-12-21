@@ -7,7 +7,8 @@
   },
   "tags": [
     {
-      "name": "ResourceService"
+      "name": "ResourceService",
+      "description": "ResourceService is a CRUD service exercising every gateway verb plus the\nAI-tool annotations."
     }
   ],
   "consumes": [
@@ -233,7 +234,7 @@
           "type": "string"
         }
       },
-      "additionalProperties": {}
+      "additionalProperties": true
     },
     "resourceV1Status": {
       "type": "string",
