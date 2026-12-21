@@ -11,6 +11,19 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.28.8] - 2026-12-21
+
+### Changed
+
+- Runtime: update gRPC to v1.86.0 (#154) and golang-jwt/jwt/v5 to v5.4.0 (#155).
+- Tools: update govulncheck to v1.11.0 (#153), the gRPC-Gateway generators to
+  v2.35.0 (#156) and Buf to v1.76.0 (#158). Regenerate gateway handlers and
+  OpenAPI from the unchanged proto contracts.
+- Bindings: regenerate with protoc-gen-go v1.36.12 (#157, api/v0.28.1), then
+  v1.37.0-rc.1 as required by Buf (#158, api/v0.28.2). Only generator comments
+  changed in the API bindings. The framework and api module both retain the
+  stable v1.36.12 protobuf runtime.
+
 ## [0.28.7] - 2026-12-21
 
 ### Added
@@ -319,7 +332,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.7...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.8...HEAD
+[0.28.8]: https://github.com/yshengliao/gortexa/compare/v0.28.7...v0.28.8
 [0.28.7]: https://github.com/yshengliao/gortexa/compare/v0.28.6...v0.28.7
 [0.28.6]: https://github.com/yshengliao/gortexa/compare/v0.28.5...v0.28.6
 [0.28.5]: https://github.com/yshengliao/gortexa/compare/v0.28.4...v0.28.5
