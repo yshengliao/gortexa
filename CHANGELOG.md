@@ -11,6 +11,8 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.28.7] - 2026-12-21
+
 ### Added
 
 - cache: TLS 1.2+ support for the `redis` cache driver via `rediss://` URLs
@@ -21,6 +23,21 @@ touches it names the api version it needs.
   `NewVerifierWithOptions`, `NewKeySetVerifierWithOptions`) and matching
   `auth.require_iat` / `auth.max_token_age` configuration fields (default off for
   backward compatibility). (#141)
+
+- server: opt in to per-client rate limiting behind trusted reverse proxies
+  with `server.trusted_proxies`. The default still uses the direct peer.
+
+### Security
+
+- config: reject unknown auth options during loading, including misspelt
+  `auth.audience` and single-underscore `GORTEXA_AUTH_*` settings.
+- tracing: extract only W3C trace context on gRPC servers. Limit span strings
+  to 1,024 code points and detach large MCP attributes from their source buffers.
+- container: pin the non-root Distroless Debian 13 runtime with the
+  DSA-6572-1 CA update and build with `-mod=readonly`.
+- tools: update `github.com/google/cel-go` to v0.30.0 (GO-2026-6094).
+- dev: pin Grafana 13.4.0 by digest and disable anonymous editing and viewing.
+  Set `GORTEXA_GRAFANA_ADMIN_PASSWORD` to include Grafana in `make dev`.
 
 ## [0.28.6] - 2026-12-20
 
@@ -302,7 +319,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.6...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.7...HEAD
+[0.28.7]: https://github.com/yshengliao/gortexa/compare/v0.28.6...v0.28.7
 [0.28.6]: https://github.com/yshengliao/gortexa/compare/v0.28.5...v0.28.6
 [0.28.5]: https://github.com/yshengliao/gortexa/compare/v0.28.4...v0.28.5
 [0.28.4]: https://github.com/yshengliao/gortexa/compare/v0.28.3...v0.28.4

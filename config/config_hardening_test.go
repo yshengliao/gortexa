@@ -125,3 +125,54 @@ func TestMalformedDotenvDoesNotLeakContent(t *testing.T) {
 		t.Fatalf("error leaks dotenv content: %v", err)
 	}
 }
+
+func TestUnknownAuthOptionsRejected(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts []config.Option
+		env  string
+	}{
+		{"yaml", []config.Option{config.WithConfigFile(writeFile(t, "bad.yaml", "auth:\n  audence: private-value\n"))}, ""},
+		{"case collision", []config.Option{config.WithConfigFile(writeFile(t, "bad-case.yaml", "Auth:\n  audience: private-value\n"))}, ""},
+		{"dotenv", []config.Option{config.WithDotEnvFile(writeFile(t, ".env", "GORTEXA_AUTH__AUDENCE=private-value\n"))}, ""},
+		{"environment", nil, "GORTEXA_AUTH__AUDENCE=private-value"},
+		{"separator", nil, "GORTEXA_AUTH_AUDIENCE=private-value"},
+		{"iat", nil, "GORTEXA_AUTH__REQUIRES_IAT=private-value"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := append(tc.opts, config.WithEnviron(func() []string {
+				return []string{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, tc.env}
+			}))
+			_, err := config.BuildUnvalidated(opts...)
+			if err == nil || !strings.Contains(err.Error(), "auth") || strings.Contains(err.Error(), "private-value") {
+				t.Fatalf("want unknown auth key error without value, got %v", err)
+			}
+		})
+	}
+}
+
+func TestAuthAudienceWithConfigPath(t *testing.T) {
+	c := config.MustBuild(config.WithEnviron(func() []string {
+		return []string{"GORTEXA_CONFIG=/etc/gortexa/config.yaml", "GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_AUTH__AUDIENCE=orders"}
+	}))
+	if c.Auth.Audience != "orders" {
+		t.Fatal("lost audience")
+	}
+}
+
+func TestTrustedProxyConfig(t *testing.T) {
+	c := config.MustBuild(config.WithEnviron(func() []string {
+		return []string{
+			"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_SERVER__TRUSTED_PROXIES=192.0.2.1/32, 2001:db8::/64",
+		}
+	}))
+	if len(c.Server.TrustedProxies) != 2 {
+		t.Fatal("missing proxy CIDRs")
+	}
+	for _, bad := range []string{"invalid", "0.0.0.0/0", "::/0", "192.0.2.1/24", "::ffff:192.0.2.1/128"} {
+		c.Server.TrustedProxies = []string{bad}
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "trusted_proxies") {
+			t.Errorf("accepted %q: %v", bad, err)
+		}
+	}
+}

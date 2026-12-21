@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/peer"
 
 	apperr "github.com/yshengliao/gortexa/apperr"
+	"github.com/yshengliao/gortexa/internal/clientip"
 	"github.com/yshengliao/gortexa/observability"
 )
 
@@ -108,7 +109,7 @@ func (l *RateLimiter) enabled() bool { return l.rps > 0 }
 // connection, so their gRPC peer is always the synthetic address "bufconn";
 // without this, all gateway+MCP traffic would collapse into a single shared
 // rate-limit bucket. The gateway/MCP set it from their own observed client
-// address (r.RemoteAddr), never from an untrusted inbound header.
+// address or the kernel-validated proxy chain, never from a raw header.
 //
 // It is deliberately NOT "x-forwarded-for": grpc-gateway natively annotates the
 // outgoing context with an x-forwarded-for entry derived from any inbound
@@ -137,6 +138,11 @@ func peerKey(ctx context.Context) string {
 			return ipKey(ip)
 		}
 	}
+	// Native h2c carries the kernel-validated identity in a private context
+	// key. Keep the actual peer intact for other consumers.
+	if ip := clientip.Forwarded(ctx); ip != "" {
+		return ipKey(ip)
+	}
 	addr := p.Addr.String()
 	if host, _, err := net.SplitHostPort(addr); err == nil {
 		return ipKey(host)
@@ -160,7 +166,7 @@ func ipKey(host string) string {
 }
 
 // peerIP returns the trusted peer IP carried on PeerIPMetaKey, if any. The value
-// is set by our own gateway/MCP metadata hooks from r.RemoteAddr (a single IP),
+// is set by our own gateway/MCP metadata hooks to a single resolved IP,
 // so no list parsing is needed.
 func peerIP(ctx context.Context) string {
 	md, ok := metadata.FromIncomingContext(ctx)

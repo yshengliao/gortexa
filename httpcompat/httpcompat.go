@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/textproto"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	apperr "github.com/yshengliao/gortexa/apperr"
 	"github.com/yshengliao/gortexa/auth"
 	"github.com/yshengliao/gortexa/interceptor"
+	"github.com/yshengliao/gortexa/internal/clientip"
 	"github.com/yshengliao/gortexa/internal/httplimits"
 )
 
@@ -140,16 +140,9 @@ func NewServeMux(reg *apperr.Registry) *runtime.ServeMux {
 }
 
 // clientIPMetadata carries the gateway's observed client IP across the in-process
-// loopback so the rate limiter (and audit logging) can key on the real peer
-// instead of the synthetic "bufconn" address shared by all gateway traffic. It
-// uses the gateway's own r.RemoteAddr — never an inbound X-Forwarded-For header,
-// which an untrusted client could spoof (the header matcher also drops the
-// dedicated key).
+// loopback. Only the kernel may resolve an explicitly trusted proxy chain.
 func clientIPMetadata(_ context.Context, r *http.Request) metadata.MD {
-	host := r.RemoteAddr
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
+	host := clientip.Host(r)
 	if host == "" {
 		return nil
 	}

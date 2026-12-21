@@ -226,6 +226,28 @@ Notes:
 - Changes per release, including every API or behaviour break, are in
   [CHANGELOG.md](CHANGELOG.md).
 
+### Local Grafana
+
+`make dev` starts the backing services without Grafana by default. To include
+Grafana, supply a unique, non-empty `GORTEXA_GRAFANA_ADMIN_PASSWORD` in the
+environment before running `make dev`. For example, in Bash or Zsh:
+
+```sh
+read -rs GORTEXA_GRAFANA_ADMIN_PASSWORD
+export GORTEXA_GRAFANA_ADMIN_PASSWORD
+make dev
+unset GORTEXA_GRAFANA_ADMIN_PASSWORD
+```
+
+Sign in as `admin` at <http://127.0.0.1:3000>. Compose mounts the password as
+a secret for initial setup. Changing it later does not reset an existing
+Grafana account. With Compose directly, enable `--profile grafana` and supply
+the same environment variable. Anonymous access is disabled.
+
+An older running Grafana container keeps its previous settings until recreated.
+Save any local dashboards before replacing it. The development stack does not
+persist Grafana data across container removal.
+
 ## Deploying
 
 Framework-created main and admin listeners explicitly disable MPTCP, including
@@ -234,7 +256,15 @@ when `GODEBUG` enables it. For `WithExtraListener`, disable it before binding wi
 deployment, `GODEBUG=multipathtcp=0` disables the default; explicit socket settings
 can override it. These are mitigations for the demonstrated CVE-2026-98432 exploit,
 not a kernel fix. Update the Linux host kernel using its vendor's advisory,
-reboot, and verify the running kernel, including hosts running containers.
+reboot as required, and verify the running kernel, including hosts running containers.
+
+Check each Linux node against the distribution's package tracker for both
+[CVE-2026-98432](https://ubuntu.com/security/CVE-2026-98432) (IPv4) and
+[CVE-2026-145930](https://ubuntu.com/security/CVE-2026-145930) (kernel TLS).
+On the host, record the distribution from `/etc/os-release`, `uname -r` and the
+installed package revision for that running kernel. Match the vendor's kernel
+flavour and backports. The listener setting does not mitigate the kernel TLS
+issue. A new container image does not change the host kernel.
 
 - **Terminate TLS in front of it.** The port is cleartext h2c and the server
   does no TLS itself — bearer tokens transit it — so put it behind a reverse
@@ -250,11 +280,27 @@ reboot, and verify the running kernel, including hosts running containers.
   probe health without reaching the public h2c port; `WithExtraListener(lis, h)`
   serves any handler (pprof, custom metrics) on a caller-owned listener. Both
   are opt-in; the main single-port multiplexing is unchanged.
-- **Per-peer rate limiting keys on the direct peer IP.** Behind a TLS-terminating
-  proxy or load balancer, all clients share the proxy's IP — and therefore one
-  200 RPS bucket — and one abusive client can exhaust it for everyone. Tune or
-  disable the rate limiter (`cmd/server/main.go`) in that topology, or enforce
-  limits at the proxy where the real client IP is visible.
+- **The gRPC server accepts W3C trace context and ignores inbound OTel
+  baggage.** Use verified claims for identity. The request-ID interceptor can
+  still add a request ID to outbound baggage. Span string attributes are
+  limited to 1,024 Unicode code points each (at most 4 KiB of UTF-8).
+
+### Rate limiting behind a reverse proxy
+
+By default, all clients behind the same proxy share its rate-limit bucket.
+To separate clients on gRPC, HTTP/JSON and MCP, set `server.trusted_proxies`
+to a list of proxy CIDRs, for example `["192.0.2.10/32", "2001:db8::10/128"]`.
+The environment equivalent is
+`GORTEXA_SERVER__TRUSTED_PROXIES=192.0.2.10/32,2001:db8::10/128`.
+
+List only proxies you control. Configure the edge to overwrite any inbound
+`X-Forwarded-For` with the observed client IP and each internal proxy to append
+its direct peer IP. Use plain IPs without ports. Gortexa checks the TCP
+peer, then walks the header from right to left to the first untrusted IP.
+Missing, oversized or invalid chains and chains with only trusted hops fall
+back to the direct peer. Use canonical network prefixes with non-zero length.
+The resolved IP is for rate limiting only. It does not change the socket peer
+or grant access. IPv6 clients still share a bucket per /64.
 
 ### Redis TLS and JWT age limits
 
@@ -267,6 +313,9 @@ keeps the in-memory cache and leaves token age checks off.
   and `cache.tls.ca_file` for a private CA bundle. Keep
   `cache.tls.insecure_skip_verify` off outside development. Prefer
   `cache.password` over credentials in a URL, especially in struct literals.
+- Set `auth.audience` for isolation between services that share an issuer and
+  signing key. Unknown options under `auth` fail startup in YAML, dotenv and
+  process environment. Use a double underscore in `GORTEXA_AUTH__AUDIENCE`.
 - Set `auth.require_iat: true` to require an issued-at claim and reject times
   more than 60 seconds ahead. A positive `auth.max_token_age` such as `24h`
   also requires the claim and applies a strict age limit even before expiry.
@@ -280,6 +329,13 @@ keeps the in-memory cache and leaves token age checks off.
 `cache.tls.enabled: true`，最低支援 TLS 1.2。私有 CA 可使用 `cache.tls.ca_file`，
 憑證名稱可用 `cache.tls.server_name` 指定。密碼建議獨立放在 `cache.password`，
 正式環境請勿啟用 `cache.tls.insecure_skip_verify`。
+
+共用簽章金鑰與 issuer 的服務，請分別設定 `auth.audience`。系統會拒絕不明的
+`auth` 設定，環境變數請用雙底線，例如 `GORTEXA_AUTH__AUDIENCE`。
+
+反向代理後方的用戶端預設共用代理的限流額度。若要依來源 IP 分開限流，請將
+`server.trusted_proxies` 限定為受控代理的 CIDR，並讓最外層代理覆寫用戶端傳入的
+`X-Forwarded-For`。後續代理各自附加直接來源 IP，框架會從右往左取第一個不在信任清單中的 IP。
 
 啟用 `auth.require_iat` 後，JWT 必須包含簽發時間，且不得超前超過 60 秒。
 設定 `auth.max_token_age: 24h` 也會要求簽發時間，並嚴格拒絕已簽發超過 24 小時的
