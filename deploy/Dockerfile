@@ -8,7 +8,7 @@ WORKDIR /src
 
 # Module proxy settings (mirror install.sh). Override at build time if your
 # network policy differs.
-ENV GOFLAGS=-mod=mod \
+ENV GOFLAGS=-mod=readonly \
     GOPROXY=https://proxy.golang.org,direct \
     GOSUMDB=sum.golang.org \
     GOPRIVATE= \
@@ -28,7 +28,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gortexa ./cmd/serv
 # Runtime stage — minimal image.
 # The :nonroot variant, pinned by digest. The untagged image runs as uid 0; a
 # static Go binary needs no root, so there is nothing to trade away.
-FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /out/gortexa /gortexa
 # The config carries a placeholder JWT secret the server refuses to boot with,
 # so this layer holds no credential: inject the real one as

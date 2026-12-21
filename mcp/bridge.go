@@ -34,7 +34,9 @@ import (
 	"github.com/yshengliao/gortexa/auth"
 	"github.com/yshengliao/gortexa/config"
 	"github.com/yshengliao/gortexa/interceptor"
+	"github.com/yshengliao/gortexa/internal/clientip"
 	"github.com/yshengliao/gortexa/internal/httplimits"
+	"github.com/yshengliao/gortexa/internal/spanattr"
 )
 
 const (
@@ -629,11 +631,17 @@ func (b *Bridge) toolsCall(r *http.Request, id json.RawMessage, params json.RawM
 
 	ctx := inboundContext(r)
 	version, _ := requestVersion(r) // validated by handlePost
-	attrs := []attribute.KeyValue{attribute.String("gen_ai.tool.name", p.Name), attribute.String("mcp.method.name", "tools/call"), attribute.String("mcp.protocol.version", version), attribute.String("jsonrpc.request.id", string(id))}
+	attrs := []attribute.KeyValue{
+		attribute.String("gen_ai.tool.name", p.Name),
+		attribute.String("mcp.method.name", "tools/call"),
+		attribute.String("mcp.protocol.version", version),
+		attribute.String("jsonrpc.request.id", spanattr.Compact(string(id))),
+	}
 	ctx, span := otel.Tracer("github.com/yshengliao/gortexa/mcp").Start(ctx, "execute_tool "+p.Name, trace.WithSpanKind(trace.SpanKindInternal), trace.WithAttributes(attrs...))
 	defer span.End()
 	if b.observ.GenAICaptureContent {
-		span.SetAttributes(attribute.String("gen_ai.tool.call.arguments", MaskSecrets(string(p.Arguments), b.observ.GenAIMaskFields)))
+		masked := MaskSecrets(string(p.Arguments), b.observ.GenAIMaskFields)
+		span.SetAttributes(attribute.String("gen_ai.tool.call.arguments", spanattr.Compact(masked)))
 	}
 	md := metadata.MD{}
 	// Both forwards are filtered: net/http accepts header bytes (HTAB, anything
@@ -650,9 +658,8 @@ func (b *Bridge) toolsCall(r *http.Request, id json.RawMessage, params json.RawM
 		md.Set(interceptor.RequestIDMetadataKey, rid)
 	}
 	// Carry the real client IP across the loopback so the rate limiter keys on
-	// the caller, not the shared "bufconn" peer. Derived from our own RemoteAddr,
-	// never a client-supplied header. Matches interceptor.PeerIPMetaKey.
-	if ip := clientIP(r); ip != "" {
+	// the caller, not the shared "bufconn" peer. Use only the kernel-resolved identity.
+	if ip := clientip.Host(r); ip != "" {
 		md.Set(interceptor.PeerIPMetaKey, ip)
 	}
 	if len(md) > 0 {
@@ -670,7 +677,8 @@ func (b *Bridge) toolsCall(r *http.Request, id json.RawMessage, params json.RawM
 		return b.toolError(apperr.New(apperr.CatInternal, "marshal output")), nil
 	}
 	if b.observ.GenAICaptureContent {
-		span.SetAttributes(attribute.String("gen_ai.tool.call.result", MaskSecrets(string(js), b.observ.GenAIMaskFields)))
+		masked := MaskSecrets(string(js), b.observ.GenAIMaskFields)
+		span.SetAttributes(attribute.String("gen_ai.tool.call.result", spanattr.Compact(masked)))
 	}
 	return map[string]any{
 		"content": []map[string]any{{"type": "text", "text": string(js)}},
