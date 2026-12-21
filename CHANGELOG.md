@@ -11,6 +11,25 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.28.10] - 2026-12-21
+
+### Added
+
+- `kernel.WithHTTP1Only()` restricts a plain HTTP main listener to HTTP/1.
+  The default still serves HTTP/1.1 and h2c. Wire tests cover header budgets
+  and reject HTTP/2 prefaces before the application handler.
+- `server.shutdown_total_timeout` optionally caps the combined pre-stop delay,
+  drain and hook contexts. Zero keeps the previous per-phase deadlines.
+- Compose `httpmw.RequestID`, `Tracing`, `AccessLog` and `Recover` on plain
+  HTTP routes. Use `httpmw.RequestIDFrom` to read the validated ID.
+
+### Changed
+
+- Skills now live in `.agents/skills`. Claude Code uses individual links.
+  Run `gortexa skills install --copy` where Git checks out symlinks as text.
+  Installation stops on conflicting local content. Update scripts that
+  reference `.skills`, `.codex/skills` or `.github/skills` to the shared path.
+
 ## [0.28.9] - 2026-12-21
 
 ### Added
@@ -347,7 +366,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.9...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.10...HEAD
+[0.28.10]: https://github.com/yshengliao/gortexa/compare/v0.28.9...v0.28.10
 [0.28.9]: https://github.com/yshengliao/gortexa/compare/v0.28.8...v0.28.9
 [0.28.8]: https://github.com/yshengliao/gortexa/compare/v0.28.7...v0.28.8
 [0.28.7]: https://github.com/yshengliao/gortexa/compare/v0.28.6...v0.28.7

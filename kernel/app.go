@@ -78,6 +78,7 @@ type App struct {
 type Option func(*appConfig)
 
 type appConfig struct {
+	http1Only        bool
 	cfg              *config.Config
 	log              *slog.Logger
 	interceptors     *interceptor.Set
@@ -128,6 +129,13 @@ func WithHTTPHandler(h http.Handler) Option {
 		a.httpHandlerCount++
 		a.httpHandler = h
 	}
+}
+
+// WithHTTP1Only disables cleartext HTTP/2 on a plain HTTP main listener.
+// It requires WithHTTPHandler and WithoutInterceptors. The default still
+// accepts HTTP/1.1 and h2c, and secondary listeners are unaffected.
+func WithHTTP1Only() Option {
+	return func(a *appConfig) { a.http1Only = true }
 }
 
 // WithHTTPWrap wraps the main port's handler. Repeated use composes rather than
@@ -196,6 +204,9 @@ func New(opts ...Option) (*App, error) {
 			return nil, fmt.Errorf("kernel: WithHTTPHandler conflicts with WithGateway and WithMCPHandler")
 		}
 	}
+	if ac.http1Only && (ac.httpHandler == nil || !ac.noInterceptors) {
+		return nil, fmt.Errorf("kernel: WithHTTP1Only requires WithHTTPHandler and WithoutInterceptors")
+	}
 	if ac.cfg == nil {
 		ac.cfg = &config.Config{Server: config.ServerConfig{
 			Addr:            ":8080",
@@ -214,6 +225,9 @@ func New(opts ...Option) (*App, error) {
 			ReadHeaderTimeout:       5 * time.Second,
 			GRPCFirstMessageTimeout: defaultGRPCFirstMessageTimeout,
 		}}
+	}
+	if ac.cfg.Server.ShutdownTotalTimeout < 0 {
+		return nil, fmt.Errorf("kernel: server.shutdown_total_timeout must not be negative")
 	}
 	if ac.cfg.Server.MaxHeaderBytes < 0 {
 		return nil, fmt.Errorf("kernel: server.max_header_bytes must not be negative")
@@ -272,6 +286,9 @@ func New(opts ...Option) (*App, error) {
 		// on how many gRPC streams one client can hold open on the shared port,
 		// and grpc-go's own MaxConcurrentStreams is inert in ServeHTTP mode.
 		HTTP2: &http.HTTP2Config{MaxConcurrentStreams: maxConcurrentStreamsPerConn},
+	}
+	if ac.http1Only {
+		a.httpSrv.Protocols.SetUnencryptedHTTP2(false)
 	}
 	// Build any secondary listeners (opt-in). Their http.Servers are allocated
 	// here (Handler known); serve() binds and serves them, Shutdown stops them.
@@ -415,7 +432,19 @@ func (a *App) handler() http.Handler {
 	if a.httpWrap != nil {
 		mux = a.httpWrap(mux)
 	}
-	return a.proxies.Wrap(mux)
+	mux = a.proxies.Wrap(mux)
+	// Even with h2c disabled, net/http passes the HTTP/2 connection preface
+	// to the HTTP/1 handler as PRI *. Keep it outside application middleware.
+	if a.httpOnly && !a.httpSrv.Protocols.UnencryptedHTTP2() {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.ProtoMajor != 1 {
+				w.WriteHeader(http.StatusHTTPVersionNotSupported)
+				return
+			}
+			mux.ServeHTTP(w, r)
+		})
+	}
+	return mux
 }
 
 // h2cProtocols enables cleartext HTTP/2 (h2c) alongside HTTP/1.1 on one server,
@@ -583,13 +612,19 @@ func (a *App) serve(ctx context.Context, ln net.Listener) error {
 }
 
 // Shutdown gracefully stops the app. It is idempotent; every call waits for the
-// first to finish and returns its result. The drain and the shutdown hooks each
-// get their own ShutdownTimeout, so the worst case is twice ShutdownTimeout:
-// size the orchestrator's grace period (terminationGracePeriodSeconds) to that.
+// first to finish and returns its result. By default, allow ShutdownDelay plus
+// two ShutdownTimeout windows (drain and hooks). ShutdownTotalTimeout and
+// the caller's deadline cap all three phases. Hooks run even on expiry and
+// must respect their context. Blocking user code cannot be forcibly stopped.
 // On entry the health registry starts draining: /readyz answers 503 and gRPC
 // health reports NOT_SERVING, ending any Watch stream.
 func (a *App) Shutdown(ctx context.Context) error {
 	a.shutdownOnce.Do(func() {
+		if total := a.cfg.Server.ShutdownTotalTimeout; total > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, total)
+			defer cancel()
+		}
 		a.health.Drain()
 		// Pre-stop grace: stay reachable (answering 503 / NOT_SERVING) long
 		// enough for load balancers to see the flip before the listener goes.

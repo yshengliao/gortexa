@@ -45,8 +45,10 @@ func TestPureHTTPConsumer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = ln.Close() }()
-	app, err := kernel.New(kernel.WithConfig(cfg), kernel.WithLogger(quietLogger()),
-		kernel.WithoutInterceptors(), kernel.WithHTTPHandler(allow(api)),
+	log := quietLogger()
+	observed := httpmw.RequestID(httpmw.Tracing(httpmw.AccessLog(log)(httpmw.Recover(log)(allow(api)))))
+	app, err := kernel.New(kernel.WithConfig(cfg), kernel.WithLogger(log),
+		kernel.WithoutInterceptors(), kernel.WithHTTPHandler(observed),
 		kernel.WithHTTPWrap(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("X-Wrapped", "yes")
@@ -95,7 +97,7 @@ func TestPureHTTPConsumer(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _, _ = io.Copy(io.Discard, resp.Body); _ = resp.Body.Close() }()
-			if (resp.ProtoMajor == 2) != h2 || resp.StatusCode != want || resp.Header.Get("X-Wrapped") != "yes" {
+			if (resp.ProtoMajor == 2) != h2 || resp.StatusCode != want || resp.Header.Get("X-Wrapped") != "yes" || resp.Header.Get("X-Request-ID") == "" {
 				t.Errorf("%s h2=%v: got %s %d, want %d via wrapper", path, h2, resp.Proto, resp.StatusCode, want)
 			}
 		}

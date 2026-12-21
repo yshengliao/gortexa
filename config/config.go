@@ -49,6 +49,9 @@ type ServerConfig struct {
 	TrustedProxies  []string      `koanf:"trusted_proxies"`
 	Addr            string        `koanf:"addr"`
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
+	// ShutdownTotalTimeout caps the combined delay, drain and hook contexts.
+	// Zero preserves independent per-phase budgets.
+	ShutdownTotalTimeout time.Duration `koanf:"shutdown_total_timeout"`
 	// ShutdownDelay is how long Shutdown keeps the listener open, answering
 	// /readyz with 503 and gRPC health with NOT_SERVING, before closing it. A
 	// load balancer that has not yet observed the readiness flip keeps routing
@@ -176,9 +179,10 @@ type ObservConfig struct {
 
 func defaults() map[string]any {
 	return map[string]any{
-		"server.addr":             ":8080",
-		"server.shutdown_timeout": "20s",
-		"server.shutdown_delay":   "0s",
+		"server.addr":                   ":8080",
+		"server.shutdown_timeout":       "20s",
+		"server.shutdown_total_timeout": "0s",
+		"server.shutdown_delay":         "0s",
 		// read_timeout and write_timeout are 0 (disabled): the single h2c server
 		// multiplexes long-lived HTTP/2 streams and both deadlines are armed
 		// per-stream. write_timeout would kill a server-stream (Health.Watch) or
@@ -449,6 +453,9 @@ func (c *Config) validate(requireJWT bool) error {
 	}
 	if c.Server.Addr == "" {
 		errs = append(errs, "server.addr is required")
+	}
+	if c.Server.ShutdownTotalTimeout < 0 {
+		errs = append(errs, "server.shutdown_total_timeout must not be negative")
 	}
 	if c.Server.MaxHeaderBytes < 0 {
 		errs = append(errs, "server.max_header_bytes must not be negative")

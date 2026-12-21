@@ -213,7 +213,7 @@ Notes:
 | `cmd/server/` | Sample server wiring everything onto one port. |
 | `cmd/gortexa/` | The `gortexa` developer CLI (create / gen / regen / run / tools / skills / doctor). |
 | `tools/` | Pinned dev toolchain as go.mod `tool` directives (buf, protoc plugins, sqlc, …). |
-| `.skills/` | Cross-tool AI skills (proto-regen, generating-apis, scaffolding-projects, …) for Claude/Codex/Copilot/Antigravity. |
+| `.agents/skills/` | Cross-tool AI skills (proto-regen, generating-apis, scaffolding-projects, …) for Claude/Codex/Copilot/Antigravity. |
 
 ## Notes
 
@@ -247,6 +247,14 @@ the same environment variable. Anonymous access is disabled.
 An older running Grafana container keeps its previous settings until recreated.
 Save any local dashboards before replacing it. The development stack does not
 persist Grafana data across container removal.
+
+## Shared skills
+
+Edit `.agents/skills/<name>/SKILL.md`. Codex, Copilot and Antigravity
+read these files directly. Claude Code uses per-skill links. Run
+`gortexa skills list` to inspect them and `gortexa skills install` to
+restore links. Use `--copy` when symlinks are unavailable. Review and move
+a conflicting local skill aside before replacing it.
 
 ## Deploying
 
@@ -306,6 +314,30 @@ Set `server.max_header_bytes` for the main port. Extra listeners can opt into
 independent header and timeout budgets with `kernel.WithExtraListenerConfig`.
 Disable MPTCP before binding the supplied listener. Keep write deadlines off
 for long-lived streams unless the application explicitly bounds their duration.
+
+To require HTTP/1, add `kernel.WithHTTP1Only()` alongside
+`WithHTTPHandler` and `WithoutInterceptors`. Without this option the plain
+HTTP service accepts h2c as well. Header limits follow Go's transport
+semantics and may include read-buffer overhead.
+
+For plain HTTP, wrap your protected handler before passing it to the kernel.
+
+```go
+h := httpmw.Recover(logger)(protected)
+h = httpmw.AccessLog(logger)(h)
+h = httpmw.Tracing(h)
+h = httpmw.RequestID(h)
+```
+
+Read the validated ID with `httpmw.RequestIDFrom(r.Context())`. Install
+the OTel provider before serving. Keep gRPC on its existing StatsHandler.
+Recovery sends an empty 500 before the response starts and aborts an
+already-started response.
+
+Allow `shutdown_delay` plus two `shutdown_timeout` windows by default.
+To share a deadline, set `server.shutdown_total_timeout` (for example,
+`35s`). Keep the delay and drain short enough to leave time for telemetry.
+All hooks share the remaining context and must honour cancellation.
 
 ### Rate limiting behind a reverse proxy
 

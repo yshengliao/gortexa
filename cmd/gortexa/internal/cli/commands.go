@@ -78,20 +78,26 @@ func newToolsCmd() *cobra.Command {
 }
 
 func newSkillsCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "skills", Short: "Manage AI-assist skills (.skills/*)"}
-	cmd.AddCommand(
-		&cobra.Command{
-			Use:   "install",
-			Short: "Wire .skills/* into Claude Code, Codex, Copilot and Antigravity",
-			Args:  cobra.NoArgs,
-			RunE: func(_ *cobra.Command, _ []string) error {
-				root, _, err := findModuleRoot(mustGetwd())
-				if err != nil {
-					return err
-				}
-				return runCmd(root, "bash", "install-skills.sh")
-			},
+	cmd := &cobra.Command{Use: "skills", Short: "Manage AI-assist skills (.agents/skills)"}
+	var copySkills bool
+	install := &cobra.Command{
+		Use:   "install",
+		Short: "Expose shared skills to Claude Code",
+		Args:  cobra.NoArgs,
+		RunE: func(_ *cobra.Command, _ []string) error {
+			root, _, err := findModuleRoot(mustGetwd())
+			if err != nil {
+				return err
+			}
+			args := []string{"install-skills.sh"}
+			if copySkills {
+				args = append(args, "--copy")
+			}
+			return runCmd(root, "bash", args...)
 		},
+	}
+	install.Flags().BoolVar(&copySkills, "copy", false, "Copy skills on filesystems without symlink support")
+	cmd.AddCommand(install,
 		&cobra.Command{
 			Use:   "list",
 			Short: "List bundled skills",
@@ -101,12 +107,17 @@ func newSkillsCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				entries, err := os.ReadDir(filepath.Join(root, ".skills"))
+				dir := filepath.Join(root, ".agents", "skills")
+				entries, err := os.ReadDir(dir)
+				if os.IsNotExist(err) {
+					dir = filepath.Join(root, ".skills") // Older scaffolds.
+					entries, err = os.ReadDir(dir)
+				}
 				if err != nil {
 					return err
 				}
 				for _, e := range entries {
-					if e.IsDir() {
+					if info, err := os.Stat(filepath.Join(dir, e.Name(), "SKILL.md")); err == nil && info.Mode().IsRegular() {
 						fmt.Println("  " + e.Name())
 					}
 				}
