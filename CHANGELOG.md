@@ -34,6 +34,8 @@ touches it names the api version it needs.
 - container: pin the non-root Distroless Debian 13 runtime with the
   DSA-6572-1 CA update and build with `-mod=readonly`.
 - tools: update `github.com/google/cel-go` to v0.30.0 (GO-2026-6094).
+- dev: pin Grafana 13.4.0 by digest and disable anonymous editing and viewing.
+  Set `GORTEXA_GRAFANA_ADMIN_PASSWORD` to include Grafana in `make dev`.
 
 ## [0.28.6] - 2026-12-20
 

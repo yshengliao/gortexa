@@ -226,6 +226,28 @@ Notes:
 - Changes per release, including every API or behaviour break, are in
   [CHANGELOG.md](CHANGELOG.md).
 
+### Local Grafana
+
+`make dev` starts the backing services without Grafana by default. To include
+Grafana, supply a unique, non-empty `GORTEXA_GRAFANA_ADMIN_PASSWORD` in the
+environment before running `make dev`. For example, in Bash or Zsh:
+
+```sh
+read -rs GORTEXA_GRAFANA_ADMIN_PASSWORD
+export GORTEXA_GRAFANA_ADMIN_PASSWORD
+make dev
+unset GORTEXA_GRAFANA_ADMIN_PASSWORD
+```
+
+Sign in as `admin` at <http://127.0.0.1:3000>. Compose mounts the password as
+a secret for initial setup. Changing it later does not reset an existing
+Grafana account. With Compose directly, enable `--profile grafana` and supply
+the same environment variable. Anonymous access is disabled.
+
+An older running Grafana container keeps its previous settings until recreated.
+Save any local dashboards before replacing it. The development stack does not
+persist Grafana data across container removal.
+
 ## Deploying
 
 Framework-created main and admin listeners explicitly disable MPTCP, including

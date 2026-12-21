@@ -99,10 +99,15 @@ run:
 .PHONY: dev dev-down
 
 dev:
-	docker compose -f deploy/docker-compose.yaml up -d
+	@if [ -n "$${GORTEXA_GRAFANA_ADMIN_PASSWORD:-}" ]; then \
+		docker compose -f deploy/docker-compose.yaml --profile grafana up -d && \
+		echo "Grafana:     http://localhost:3000 (sign in as admin)"; \
+	else \
+		docker compose -f deploy/docker-compose.yaml up -d && \
+		echo "Grafana:     skipped (set GORTEXA_GRAFANA_ADMIN_PASSWORD to enable)"; \
+	fi
 	@echo "Jaeger UI:   http://localhost:16686"
-	@echo "Grafana:     http://localhost:3000"
 	@echo "Prometheus:  http://localhost:9090"
 
 dev-down:
-	docker compose -f deploy/docker-compose.yaml down
+	docker compose -f deploy/docker-compose.yaml --profile grafana down
