@@ -4,9 +4,9 @@
 # Paths are fixed by design (no external path args) for security.
 set -euo pipefail
 
-# Resolve repo root: this script lives at .skills/proto-regen/scripts/regen.sh
+# Resolve repo root: this script lives at .agents/skills/proto-regen/scripts/regen.sh
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 cd "${REPO_ROOT}"
 
 if ! command -v buf >/dev/null 2>&1; then

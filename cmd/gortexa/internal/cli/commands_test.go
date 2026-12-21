@@ -168,12 +168,10 @@ func TestSkillsList(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, filepath.Join(root, "go.mod"), "module example.com/demo\n\ngo 1.27.0\n")
 	for _, s := range []string{"proto-regen", "generating-apis"} {
-		if err := os.MkdirAll(filepath.Join(root, ".skills", s), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeFixture(t, filepath.Join(root, ".agents", "skills", s, "SKILL.md"), "skill")
 	}
 	// A plain file must not be listed as a skill.
-	writeFixture(t, filepath.Join(root, ".skills", "README.md"), "not a skill")
+	writeFixture(t, filepath.Join(root, ".agents", "skills", "README.md"), "not a skill")
 	t.Chdir(root)
 
 	cmd := newRootCmd()
@@ -202,7 +200,7 @@ func TestSkillsListMissingDir(t *testing.T) {
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 	if err := cmd.Execute(); err == nil {
-		t.Error("skills list without .skills dir expected error")
+		t.Error("skills list without a skills dir expected error")
 	}
 }
 
@@ -241,5 +239,61 @@ func TestGoMinorAtLeast(t *testing.T) {
 		if got := goMinorAtLeast(c.ver, c.minor); got != c.want {
 			t.Errorf("goMinorAtLeast(%q, %d) = %v, want %v", c.ver, c.minor, got, c.want)
 		}
+	}
+}
+
+func TestSkillsInstallPreservesLocalSkills(t *testing.T) {
+	script, err := os.ReadFile("../../../../install-skills.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	t.Chdir(root)
+	writeFixture(t, "go.mod", "module example.com/test\n\ngo 1.27.0\n")
+	writeFixture(t, "install-skills.sh", string(script))
+	for _, name := range []string{"a", "b"} {
+		writeFixture(t, filepath.Join(".agents", "skills", name, "SKILL.md"), name)
+	}
+	run := func(args ...string) error {
+		cmd := newRootCmd()
+		cmd.SetArgs(append([]string{"skills", "install"}, args...))
+		cmd.SetErr(io.Discard)
+		return cmd.Execute()
+	}
+	const target = ".claude/skills/b"
+	writeFixture(t, target+"/SKILL.md", "custom")
+	if err := run(); err == nil {
+		t.Fatal("overwrote custom skill")
+	}
+	if data, err := os.ReadFile(target + "/SKILL.md"); err != nil || string(data) != "custom" {
+		t.Fatal("custom skill changed")
+	}
+	if _, err := os.Lstat(".claude/skills/a"); !os.IsNotExist(err) {
+		t.Fatal("partial install")
+	}
+	if err := os.Rename(target, "saved"); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, target, "../../.agents/skills/b")
+	if err := run("--copy"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("--copy"); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(target + "/SKILL.md"); err != nil || string(data) != "b" {
+		t.Fatal("copy missing")
+	}
+	if err := os.Rename(target, "copied"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if dest, err := os.Readlink(target); err != nil || dest != "../../.agents/skills/b" {
+		t.Fatalf("link %q: %v", dest, err)
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
 	}
 }

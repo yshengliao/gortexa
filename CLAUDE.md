@@ -13,7 +13,7 @@ single source of truth; one h2c port multiplexes gRPC + HTTP/JSON (grpc-gateway)
   and CI fails on drift. Editing the contract means editing `proto/` then
   regenerating.
 - **The proto SSOT lives in `proto/`** (`proto/resource/v1`, `proto/gortexa/ai/v1`).
-  Use the `proto-regen` skill (`.skills/proto-regen/`) when changing it.
+  Use the `proto-regen` skill (`.agents/skills/proto-regen/`) when changing it.
 - **`proto/gortexa/ai/v1` generates into the `api/` module, not `gen/`.** It is a
   separate Go module (`github.com/yshengliao/gortexa/api`) with its own
   `buf.gen.yaml`, and the root template excludes that path, because protobuf's
@@ -63,9 +63,9 @@ single source of truth; one h2c port multiplexes gRPC + HTTP/JSON (grpc-gateway)
 - `gortexa` — the installed CLI (source: `cmd/gortexa` in the framework repo;
   pruned from scaffolds) — `create` a project, `gen` an API (proto + logic +
   wiring + codegen), `regen`, `run`, `tools install`, `skills install`, `doctor`.
-- `.skills/*` — AI-assist skills (proto-regen, generating-apis,
-  scaffolding-projects, bootstrapping-environment) wired into Claude/Codex/
-  Copilot/Antigravity by `install-skills.sh`. Invoke the matching skill for a task.
+- `.agents/skills/*` — AI-assist skills (proto-regen, generating-apis,
+  scaffolding-projects, bootstrapping-environment) shared by Codex, Copilot
+  and Antigravity. `install-skills.sh` maintains Claude Code links. Invoke the matching skill for a task.
 
 ## Releasing
 

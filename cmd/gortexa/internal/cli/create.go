@@ -242,7 +242,7 @@ func namespaceSample(root, ns string) error {
 }
 
 // rewriteTextFiles applies fn to the contents of every regular text file under
-// root, skipping .git, symlinks (the .claude/.codex/.github/.agents skill links),
+// root, skipping .git, symlinks (the .claude/skills links),
 // devices and oversized or binary files.
 func rewriteTextFiles(root string, fn func(string) string) error {
 	return filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {

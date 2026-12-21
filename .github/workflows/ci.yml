@@ -244,6 +244,15 @@ jobs:
           "$RUNNER_TEMP/gortexa" create "$RUNNER_TEMP/app" --module github.com/example/app \
             --repo "file://$GITHUB_WORKSPACE" --ref scaffold-e2e
 
+      - name: Check shared skills in the scaffold
+        working-directory: ${{ runner.temp }}/app
+        run: |
+          "$RUNNER_TEMP/gortexa" skills install
+          "$RUNNER_TEMP/gortexa" skills list | grep -F proto-regen
+          for skill in .agents/skills/*; do
+            test "$skill/SKILL.md" -ef ".claude/skills/${skill##*/}/SKILL.md"
+          done
+
       - name: Scaffold passes its own gates
         working-directory: ${{ runner.temp }}/app
         run: |

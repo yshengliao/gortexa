@@ -22,13 +22,13 @@ Regenerate all code artifacts from Protobuf definitions in this Gortexa project.
 
 2. **Run the generation script** (it enforces the correct order):
    ```bash
-   bash .skills/proto-regen/scripts/regen.sh
+   bash .agents/skills/proto-regen/scripts/regen.sh
    ```
    The script runs, in order: `buf lint` → `buf breaking` (against the git default branch) → `buf generate`. It stops at the first failure.
 
 3. **Handle failures:**
    - `buf lint` fails → fix the proto style/structure issue reported, do not touch `gen/`.
-   - `buf breaking` fails → the change breaks the contract. Confirm with the user whether the break is intended. If intended, re-run with `BUF_ALLOW_BREAKING=1 bash .skills/proto-regen/scripts/regen.sh`. If not, revise the proto to be backward-compatible.
+   - `buf breaking` fails → the change breaks the contract. Confirm with the user whether the break is intended. If intended, re-run with `BUF_ALLOW_BREAKING=1 bash .agents/skills/proto-regen/scripts/regen.sh`. If not, revise the proto to be backward-compatible.
    - `buf generate` fails → report the plugin error; likely a missing tool (run `make bootstrap`) or a malformed annotation.
 
 4. **Verify output.** Confirm `gen/` now contains updated `*.pb.go`, `*_grpc.pb.go`, `*.pb.gw.go`, and the merged OpenAPI document at `gen/openapiv2/gortexa.swagger.json` (`buf.gen.yaml` sets `merge_file_name=gortexa`, so there is one merged file, not one per service). Do not edit them. The MCP bridge reflects over the generated descriptors at runtime, so no separate MCP codegen step is needed.
@@ -39,7 +39,7 @@ Regenerate all code artifacts from Protobuf definitions in this Gortexa project.
 
 ## Hard rules
 - Never edit files under `gen/`. They are regenerated, not authored.
-- Never edit files under `.skills/proto-regen/scripts/` to take arbitrary paths; the script's paths are fixed by design (security).
+- Never edit files under `.agents/skills/proto-regen/scripts/` to take arbitrary paths; the script's paths are fixed by design (security).
 - Type alignment: proto `int64` ↔ PostgreSQL `bigint`, `string` ↔ `text`. JSON serialises `int64` as a string. Keep proto field types aligned with the backing column types at design time.
 
 ## Reference

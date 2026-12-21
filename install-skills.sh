@@ -1,62 +1,48 @@
 #!/usr/bin/env bash
-# install-skills.sh — wire every .skills/* SSOT skill into all four AI tools'
-# skill dirs. Default: symlink (single source of truth, auto-sync).
-# --copy: copy instead (for Windows non-WSL where symlinks clone as text).
+# Codex, Copilot and Antigravity read .agents/skills directly. Claude Code
+# discovers the same skills via individual directory links (or Windows copies).
 set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
 
-MODE="symlink"
-[ "${1:-}" = "--copy" ] && MODE="copy"
+mode=link
+case "${1:-}" in
+  --copy) mode=copy ;;
+  "") ;;
+  *) echo "Usage: $0 [--copy]" >&2; exit 2 ;;
+esac
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "${REPO_ROOT}"
-
-if [ ! -d ".skills" ]; then
-  echo "ERROR: .skills/ not found. Run this from the repo root." >&2
-  exit 1
-fi
-
-# In symlink mode the relative path is computed with python3. Check for it up
-# front, before the per-skill loop's `rm -rf` deletes any already-wired skill —
-# otherwise a missing python3 would destroy skills mid-run and then fail.
-if [ "${MODE}" = "symlink" ] && ! command -v python3 >/dev/null 2>&1; then
-  echo "ERROR: python3 is required for symlink mode; re-run with --copy." >&2
-  exit 1
-fi
-
-# Four tool skill roots. Codex and Antigravity also scan .agents/skills, but each
-# gets its documented primary path for clarity.
-TOOL_DIRS=(
-  ".claude/skills"   # Claude Code
-  ".codex/skills"    # OpenAI Codex
-  ".github/skills"   # GitHub Copilot
-  ".agents/skills"   # Google Antigravity (also Codex fallback)
-)
-
-count=0
-for src in .skills/*/; do
-  [ -d "${src}" ] || continue
-  src="${src%/}"
-  name="$(basename "${src}")"
-  for tool in "${TOOL_DIRS[@]}"; do
-    target="${tool}/${name}"
-    mkdir -p "${tool}"
-    rm -rf "${target}"
-    if [ "${MODE}" = "symlink" ]; then
-      # relative symlink from the tool dir back to the SSOT skill
-      rel="$(python3 -c "import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))" "${src}" "${tool}")"
-      ln -s "${rel}" "${target}"
-    else
-      cp -R "${src}" "${target}"
-    fi
-  done
-  # keep any bundled scripts executable
-  if [ -d "${src}/scripts" ]; then
-    find "${src}/scripts" -type f -name '*.sh' -exec chmod +x {} + 2>/dev/null || true
-  fi
-  count=$((count + 1))
-  echo "  wired ${name}"
+fail() { echo "ERROR: $*" >&2; exit 1; }
+for dir in .agents .agents/skills .claude .claude/skills; do
+  [[ ! -L "$dir" ]] || fail "Refusing symlinked parent $dir"
 done
+[[ -d .agents/skills ]] || fail "Missing .agents/skills"
+mkdir -p .claude/skills
 
-echo ""
-echo "Done (${MODE} mode). ${count} skill(s) wired into Claude Code, Codex, Copilot, Antigravity."
-echo "Restart each tool's session so it re-scans its skills directory."
+# Check every destination before changing any. Git without symlink support
+# materialises a tracked link as a regular file containing its exact target.
+pending=()
+for src in .agents/skills/*; do
+  [[ -d "$src" && ! -L "$src" && -f "$src/SKILL.md" ]] || continue
+  target=".claude/skills/${src##*/}"
+  rel="../../$src"
+  if [[ -L "$target" ]]; then
+    [[ "$(readlink "$target")" == "$rel" ]] || fail "Preserving unrelated link $target"
+    [[ "$mode" == copy ]] || continue
+  elif [[ -f "$target" ]] && printf %s "$rel" | cmp -s - "$target"; then
+    : # Git's text representation of this link.
+  elif [[ -e "$target" ]]; then
+    if [[ -d "$target" ]] && diff -qr "$src" "$target" >/dev/null; then continue; fi
+    fail "Preserving existing $target. Move it aside before reinstalling."
+  fi
+  pending+=("$src")
+done
+for src in "${pending[@]+"${pending[@]}"}"; do
+  target=".claude/skills/${src##*/}"
+  if [[ -L "$target" || -f "$target" ]]; then unlink "$target"; fi
+  if [[ "$mode" == copy ]]; then
+    cp -R "$src" "$target"
+  else
+    ln -s "../../$src" "$target"
+  fi
+done
+echo "Skills available in .agents/skills and .claude/skills."
