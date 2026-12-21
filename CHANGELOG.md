@@ -11,6 +11,8 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.28.7] - 2026-12-21
+
 ### Added
 
 - cache: TLS 1.2+ support for the `redis` cache driver via `rediss://` URLs
@@ -317,7 +319,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.6...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.7...HEAD
+[0.28.7]: https://github.com/yshengliao/gortexa/compare/v0.28.6...v0.28.7
 [0.28.6]: https://github.com/yshengliao/gortexa/compare/v0.28.5...v0.28.6
 [0.28.5]: https://github.com/yshengliao/gortexa/compare/v0.28.4...v0.28.5
 [0.28.4]: https://github.com/yshengliao/gortexa/compare/v0.28.3...v0.28.4
