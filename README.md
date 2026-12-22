@@ -549,6 +549,13 @@ The rollback run checks the original module files and the custom business rule.
 Use the optional manual target to check the next patch. A missing predecessor
 stops the comparison. The workflow never publishes tags.
 
+A separate job builds minimal kernel, observability and HTTP middleware
+consumers. It reports module counts, compiled package counts and stripped
+binary sizes for both revisions. It fails if miniredis, NATS or the framework
+MCP package enters one of these runtime dependency trees. A module may still
+appear in the module graph through a test dependency. These synthetic binaries
+keep one exported function reachable and measure dependency cost only.
+
 ## Performance
 
 Run `GOMAXPROCS=2 make bench` with the same Go toolchain on both revisions.
