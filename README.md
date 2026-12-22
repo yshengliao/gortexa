@@ -212,7 +212,7 @@ Use that binary throughout the following steps.
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.28.12` | Resolve and build a consumer using temporary module files. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa upgrade --dry-run --to v0.28.12` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
 | `gortexa migrate --dry-run` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
 | `gortexa check` | Check tidy diffs, vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
@@ -508,7 +508,9 @@ code review and security review separately before promoting the release.
 
 The Performance workflow checks both historical scaffold layouts on pull
 requests, manual runs and release tags. It compares customised code byte for
-byte and exercises the migrated service against v0.28.12 and the candidate.
+byte, rejects an embedded kernel fork and exercises the migrated service
+against the preceding release, the candidate and the preceding release again.
+The rollback run checks the original module files and the custom business rule.
 Use the optional manual target to check the next patch. A missing predecessor
 stops the comparison. The workflow never publishes tags.
 

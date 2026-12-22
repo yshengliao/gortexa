@@ -79,7 +79,7 @@ func TestMaintenanceRefusals(t *testing.T) {
 }
 
 func TestUpgradeStaging(t *testing.T) {
-	for _, mode := range []string{"preview", "build-error", "wrong-version", "concurrent-edit", "apply"} {
+	for _, mode := range []string{"preview", "build-error", "test-error", "wrong-version", "concurrent-edit", "apply"} {
 		t.Run(mode, func(t *testing.T) {
 			root, bin := t.TempDir(), t.TempDir()
 			t.Chdir(root)
@@ -107,7 +107,15 @@ mod)
     edit) printf '{"Require":[{"Path":"example.org/lib"}]}';;
     *) exit 4;;
     esac;;
+test)
+    test "$2" = -c
+    case "$3" in -modfile=*) ;; *) exit 5;; esac
+    test "$4" = -o
+    test "$5" = /dev/null
+    if [ "$CASE" = test-error ]; then exit 1; fi;;
 build)
+    test "$3" = -o
+    test "$4" = /dev/null
     if [ "$CASE" = build-error ]; then exit 1; fi
     if [ "$CASE" = concurrent-edit ]; then printf 'manual' > go.mod; fi;;
 *) exit 2;;

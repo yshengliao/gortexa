@@ -178,7 +178,7 @@ func newUpgradeCmd() *cobra.Command {
 		return stageUpgrade(cmd, root, to, preview)
 	})
 	c.Flags().StringVar(&target, "to", "latest", "stable framework version")
-	c.Flags().BoolVar(&preview, "dry-run", false, "resolve and build against temporary module files only")
+	c.Flags().BoolVar(&preview, "dry-run", false, "build and compile tests against temporary module files only")
 	return c
 }
 
@@ -288,7 +288,14 @@ func stageUpgrade(cmd *cobra.Command, root, to string, preview bool) error {
 	}
 	modfile := filepath.Join(dir, "go.mod")
 	flag := "-modfile=" + modfile
-	for _, args := range [][]string{{"get", flag, layoutModule + "@" + to}, {"mod", "tidy", flag}, {"build", flag, "-o", filepath.Join(dir, "bin") + string(os.PathSeparator), "./..."}} {
+	// A directory output requires a main package. Discard build artefacts so
+	// library-only modules work too. Compile tests without running init or TestMain.
+	for _, args := range [][]string{
+		{"get", flag, layoutModule + "@" + to},
+		{"mod", "tidy", flag},
+		{"build", flag, "-o", os.DevNull, "./..."},
+		{"test", "-c", flag, "-o", os.DevNull, "./..."},
+	} {
 		if err := task(cmd, root, cmd.OutOrStdout(), "go", args...); err != nil {
 			return err
 		}
@@ -318,7 +325,7 @@ func stageUpgrade(cmd *cobra.Command, root, to string, preview bool) error {
 		}
 	}
 	if preview {
-		cmd.Println("Build passed. No project files changed.")
+		cmd.Println("Build and test compilation passed. No project files changed.")
 		return nil
 	}
 	// Publish checksums first. Restore them if publishing go.mod fails.

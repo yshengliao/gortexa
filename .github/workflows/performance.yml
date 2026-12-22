@@ -77,7 +77,8 @@ jobs:
       - name: Verify custom code, regenerate and test both module versions
         env:
           VERSION: ${{ matrix.version }}
-        run: bash .github/scripts/acceptance-consumer.sh "$VERSION"
+          PREVIOUS: ${{ needs.checkpoint.outputs.baseline }}
+        run: bash .github/scripts/acceptance-consumer.sh "$VERSION" "$PREVIOUS"
 
   benchmarks:
     if: github.event_name != 'pull_request'
