@@ -3,6 +3,7 @@ package interceptor
 import (
 	"context"
 	"fmt"
+	"net"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -167,6 +168,15 @@ func TestPeerKeyAggregatesIPv6To64(t *testing.T) {
 	for addr, want := range cases {
 		if got := peerKey(ctxFor(addr)); got != want {
 			t.Errorf("peerKey(%s) = %q, want %q", addr, got, want)
+		}
+		tcp, err := net.ResolveTCPAddr("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := peer.NewContext(t.Context(), &peer.Peer{Addr: tcp})
+		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(PeerIPMetaKey, "192.0.2.99"))
+		if got := peerKey(ctx); got != want {
+			t.Errorf("TCP peerKey(%s) = %q, want %q", addr, got, want)
 		}
 	}
 	if got := peerKey(loopbackCtx("2001:db8:1:2::77")); got != "2001:db8:1:2::/64" {

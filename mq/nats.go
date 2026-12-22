@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/url"
 	"sync"
+	"time"
 
 	"github.com/nats-io/nats.go"
 
@@ -153,30 +154,48 @@ func (c *natsClient) Publish(ctx context.Context, topic string, m Message) error
 	if err := checkReservedHeaders(m.Headers); err != nil {
 		return err
 	}
-	if err := c.conn.PublishMsg(natsWireMsg(topic, m)); err != nil {
+	msg := natsWireMsg(topic, m)
+	if err := ctx.Err(); err != nil {
+		return natsError("nats publish", err)
+	}
+	if err := c.conn.PublishMsg(msg); err != nil {
 		return apperr.Wrap(apperr.CatUnavailable, "nats publish", err)
 	}
-	if err := c.flush(ctx); err != nil {
-		return apperr.Wrap(apperr.CatUnavailable, "nats flush", err)
-	}
-	return nil
+	// Once queued, a failed flush cannot establish whether delivery occurred.
+	return c.flush(ctx)
 }
 
-// flush drains the NATS write buffer, honouring the caller's deadline when it
-// set one. The SDK's FlushWithContext rejects a deadline-less context, so a
-// caller that opted out of deadlines (e.g. context.Background) falls back to the
-// plain Flush and its fixed 10s cap. This threads the caller's timeout budget
-// through instead of always blocking on a fixed 10s round-trip regardless of ctx.
-func (c *natsClient) flush(ctx context.Context) error {
-	if _, ok := ctx.Deadline(); ok {
-		return c.conn.FlushWithContext(ctx)
+func natsError(op string, err error) error {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return apperr.Wrap(apperr.CatCanceled, op, err)
+	case errors.Is(err, context.DeadlineExceeded):
+		return apperr.Wrap(apperr.CatDeadlineExceeded, op, err)
+	default:
+		return apperr.Wrap(apperr.CatUnavailable, op, err)
 	}
-	return c.conn.Flush()
+}
+
+// FlushWithContext requires a deadline. Preserve Flush's 10s default while
+// still letting cancellation interrupt the wait for the broker's PONG.
+func (c *natsClient) flush(ctx context.Context) error {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
+	if err := c.conn.FlushWithContext(ctx); err != nil {
+		return natsError("nats flush", err)
+	}
+	return nil
 }
 
 func (c *natsClient) Subscribe(ctx context.Context, topic string, h Handler) error {
 	if err := validateTopic(topic); err != nil {
 		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return natsError("nats subscribe", err)
 	}
 	cb := func(m *nats.Msg) {
 		c.mu.Lock()
@@ -204,7 +223,7 @@ func (c *natsClient) Subscribe(ctx context.Context, topic string, h Handler) err
 	}
 	if err := c.flush(ctx); err != nil {
 		_ = sub.Unsubscribe()
-		return apperr.Wrap(apperr.CatUnavailable, "nats flush", err)
+		return err
 	}
 	c.mu.Lock()
 	if c.closed {

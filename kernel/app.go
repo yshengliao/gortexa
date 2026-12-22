@@ -174,7 +174,9 @@ func WithShutdownHook(fn func(context.Context) error) Option {
 // Because gRPC chains interceptors in the order the options are applied,
 // consumer interceptors run inside the fixed framework chain — after
 // validation, before the handler, still within recover — leaving the
-// eight-stage order untouched.
+// eight-stage order untouched. Do not use grpc.UnaryInterceptor or
+// grpc.StreamInterceptor here. WithInterceptors reserves both singleton slots
+// so these options cannot wrap authentication and recovery.
 //
 // Transport-level options are the exception, and the distinction matters:
 // external gRPC on the shared h2c port rides grpc-go's ServeHTTP handler mode
@@ -257,13 +259,20 @@ func New(opts ...Option) (*App, error) {
 		serverOpts = append(serverOpts, grpc.StatsHandler(ac.statsHandler))
 	}
 	if ac.interceptors != nil {
+		// grpc-go puts the singleton before every chain option, regardless of
+		// option order. Reserve it for the first stage on each path.
+		unary, stream := ac.interceptors.UnaryChain(), ac.interceptors.StreamChain()
 		serverOpts = append(serverOpts,
-			grpc.ChainUnaryInterceptor(ac.interceptors.UnaryChain()...),
-			grpc.ChainStreamInterceptor(ac.interceptors.StreamChain()...),
+			grpc.UnaryInterceptor(unary[0]), grpc.ChainUnaryInterceptor(unary[1:]...),
+			grpc.StreamInterceptor(stream[0]), grpc.ChainStreamInterceptor(stream[1:]...),
 		)
 	}
-	// Consumer ServerOptions come last: gRPC chains interceptors in option
-	// order, so any consumer interceptor runs inside the framework chain.
+	for _, opt := range ac.extraServerOpts {
+		if opt == nil {
+			return nil, fmt.Errorf("kernel: WithServerOptions requires non-nil options")
+		}
+	}
+	// Chain options compose after the framework chain.
 	serverOpts = append(serverOpts, ac.extraServerOpts...)
 
 	for _, closeFn := range ac.resources {
@@ -322,6 +331,9 @@ func New(opts ...Option) (*App, error) {
 			adminSeen = true
 		}
 		h := spec.handler
+		if !spec.admin && h == nil {
+			return nil, fmt.Errorf("kernel: extra listener requires a non-nil handler")
+		}
 		srv := &http.Server{
 			Handler:             h,
 			ReadHeaderTimeout:   adminReadHeaderTimeout,
@@ -329,9 +341,6 @@ func New(opts ...Option) (*App, error) {
 			MaxHeaderValueCount: http.DefaultMaxHeaderValueCount,
 		}
 		if c := spec.config; c != nil {
-			if h == nil {
-				return nil, fmt.Errorf("kernel: WithExtraListenerConfig requires a non-nil handler")
-			}
 			if c.ReadTimeout < 0 || c.WriteTimeout < 0 || c.ReadHeaderTimeout < 0 || c.IdleTimeout < 0 || c.MaxHeaderBytes < 0 {
 				return nil, fmt.Errorf("kernel: extra listener timeouts and max header bytes must not be negative")
 			}
@@ -363,7 +372,10 @@ func New(opts ...Option) (*App, error) {
 			srv:   srv,
 		})
 	}
-	a.grpcSrv = grpc.NewServer(serverOpts...)
+	a.grpcSrv, err = newGRPCServer(serverOpts)
+	if err != nil {
+		return nil, err
+	}
 	grpc_health_v1.RegisterHealthServer(a.grpcSrv, a.health.GRPCHealthServer())
 	if ac.cfg.Server.Reflection {
 		// Reflection v1 serves live server state, so registering before domain
@@ -372,6 +384,24 @@ func New(opts ...Option) (*App, error) {
 		reflection.Register(a.grpcSrv)
 	}
 	return a, nil
+}
+
+// ServerOption is opaque. Translate only grpc-go's duplicate interceptor
+// diagnostics into configuration errors. Other panics must remain visible.
+func newGRPCServer(opts []grpc.ServerOption) (srv *grpc.Server, err error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			switch cause {
+			case "The unary server interceptor was already set and may not be reset.":
+				err = errors.New("kernel: use grpc.ChainUnaryInterceptor with WithServerOptions")
+			case "The stream server interceptor was already set and may not be reset.":
+				err = errors.New("kernel: use grpc.ChainStreamInterceptor with WithServerOptions")
+			default:
+				panic(cause)
+			}
+		}
+	}()
+	return grpc.NewServer(opts...), nil
 }
 
 // SetGateway installs the HTTP/JSON gateway handler (built after service
@@ -540,17 +570,25 @@ func writeJSON(w http.ResponseWriter, code int, body any) {
 // Run starts the h2c listener and blocks until ctx is cancelled or the server
 // stops. On cancellation it performs a graceful, bounded shutdown.
 func (a *App) Run(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return a.shutdown(context.Background(), false)
+	}
 	ln, err := listenTCP(ctx, a.cfg.Server.Addr)
 	if err != nil {
-		// Pre-serve bind failure: serve() (which owns shutdown) is never reached,
-		// so run the shutdown hooks here to flush buffered startup telemetry
-		// (Shutdown also closes the caller-provided extra listeners never served).
-		// Shutdown is idempotent (shutdownOnce), so the normal serve() path that
-		// also calls Shutdown remains a no-op.
-		_ = a.Shutdown(context.Background())
-		return err
+		return a.bindFailure(ctx, err)
 	}
 	return a.serve(ctx, ln)
+}
+
+// Cancellation during name resolution is an ordinary stop. Preserve genuine
+// bind errors even if a shutdown signal arrives at the same time.
+func (a *App) bindFailure(ctx context.Context, err error) error {
+	cancelled := ctx.Err() != nil && errors.Is(err, ctx.Err())
+	shutdownErr := a.shutdown(context.Background(), false)
+	if cancelled {
+		return shutdownErr
+	}
+	return errors.Join(err, shutdownErr)
 }
 
 // serve runs against a provided listener (used by Run and by tests).
@@ -595,8 +633,7 @@ func (a *App) serve(ctx context.Context, ln net.Listener) error {
 				// would leak its fd — close it explicitly before bailing. Caller
 				// listeners not yet served are closed by Shutdown.
 				_ = ln.Close()
-				_ = a.Shutdown(context.Background())
-				return fmt.Errorf("kernel: bind extra listener %q: %w", es.addr, lerr)
+				return a.bindFailure(ctx, fmt.Errorf("kernel: bind extra listener %q: %w", es.addr, lerr))
 			}
 			lis = l
 		}
@@ -637,6 +674,12 @@ func (a *App) serve(ctx context.Context, ln net.Listener) error {
 // On entry the health registry starts draining: /readyz answers 503 and gRPC
 // health reports NOT_SERVING, ending any Watch stream.
 func (a *App) Shutdown(ctx context.Context) error {
+	return a.shutdown(ctx, true)
+}
+
+// A failed bind never published the main listener. There is no readiness
+// change to propagate, but resources and shutdown hooks still need draining.
+func (a *App) shutdown(ctx context.Context, waitForProbes bool) error {
 	a.shutdownOnce.Do(func() {
 		if total := a.cfg.Server.ShutdownTotalTimeout; total > 0 {
 			var cancel context.CancelFunc
@@ -646,7 +689,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 		a.health.Drain()
 		// Pre-stop grace: stay reachable (answering 503 / NOT_SERVING) long
 		// enough for load balancers to see the flip before the listener goes.
-		if d := a.cfg.Server.ShutdownDelay; d > 0 {
+		if d := a.cfg.Server.ShutdownDelay; waitForProbes && d > 0 {
 			timer := time.NewTimer(d)
 			select {
 			case <-timer.C:

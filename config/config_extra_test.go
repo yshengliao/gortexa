@@ -8,10 +8,12 @@ import (
 
 func TestDotEnvLayerAndCustomPrefix(t *testing.T) {
 	envFile := writeFile(t, ".env", "APP_SERVER__ADDR=:6000\nAPP_AUTH__JWT_SECRET="+validSecret+"\nAPP_CACHE__DB=7\n")
+	yamlFile := writeFile(t, "config.yaml", "server:\n  addr: :9000\ncache:\n  db: 5\nlog:\n  level: warn\n")
 	c, err := config.BuildUnvalidated(
+		config.WithConfigFile(yamlFile),
 		config.WithEnvPrefix("APP_"),
 		config.WithDotEnvFile(envFile),
-		config.WithEnviron(func() []string { return nil }),
+		config.WithEnviron(func() []string { return []string{"APP_CACHE__DB=9"} }),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -19,8 +21,11 @@ func TestDotEnvLayerAndCustomPrefix(t *testing.T) {
 	if c.Server.Addr != ":6000" {
 		t.Errorf("addr from .env = %q", c.Server.Addr)
 	}
-	if c.Cache.DB != 7 {
-		t.Errorf("cache db from .env = %d", c.Cache.DB)
+	if c.Log.Level != "warn" {
+		t.Errorf("log level from YAML = %q", c.Log.Level)
+	}
+	if c.Cache.DB != 9 {
+		t.Errorf("cache db from environment = %d", c.Cache.DB)
 	}
 	if c.Auth.JWTSecret.Reveal() != validSecret {
 		t.Errorf("secret from .env not loaded")

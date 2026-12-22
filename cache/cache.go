@@ -18,6 +18,7 @@ var ErrCacheMiss = apperr.New(apperr.CatNotFound, "cache miss")
 // Cache is a minimal byte-oriented cache.
 type Cache interface {
 	Get(ctx context.Context, key string) ([]byte, error)
+	// A zero TTL persists the value. A negative TTL is rejected without writing.
 	Set(ctx context.Context, key string, val []byte, ttl time.Duration) error
 	Del(ctx context.Context, key string) error
 	Close() error

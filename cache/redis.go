@@ -214,6 +214,9 @@ func (r *redisCache) Get(ctx context.Context, key string) ([]byte, error) {
 
 func (r *redisCache) Set(ctx context.Context, key string, val []byte, ttl time.Duration) error {
 	if err := r.client.Set(ctx, key, string(val), ttl); err != nil {
+		if errors.Is(err, resp.ErrNegativeTTL) {
+			return apperr.New(apperr.CatInvalidArgument, "cache: negative ttl")
+		}
 		return apperr.Wrap(apperr.CatUnavailable, "cache set", err)
 	}
 	return nil

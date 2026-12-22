@@ -52,3 +52,11 @@ func TestJWTAuthenticator(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingJWTVerifierFailsClosed(t *testing.T) {
+	ctx := incoming("Bearer token")
+	got, err := auth.NewJWTAuthenticator(nil).Authenticate(ctx)
+	if got != ctx || !apperr.Is(err, apperr.CatInternal) {
+		t.Fatalf("missing verifier returned %v", err)
+	}
+}

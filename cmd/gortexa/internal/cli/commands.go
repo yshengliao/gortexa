@@ -166,7 +166,13 @@ func doctor() error {
 	// project scaffolded before v0.28 has no manifest, which is itself the
 	// answer to "why is gen not namespacing my services".
 	if root, _, err := findModuleRoot(mustGetwd()); err == nil {
-		if m, found := readManifest(root); found {
+		if m, found := readManifest(root); found && m.FrameworkModule {
+			ns := m.ProtoNamespace
+			if ns == "" {
+				ns = "(flat)"
+			}
+			fmt.Printf("  [ok]      project: module %s, proto namespace %s, framework dependency in go.mod\n", m.ModulePath, ns)
+		} else if found {
 			fmt.Printf("  [ok]      project: module %s, proto namespace %s, scaffolded by gortexa %s\n",
 				m.ModulePath, m.ProtoNamespace, m.CLIVersion)
 		} else {

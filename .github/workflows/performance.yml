@@ -1,0 +1,70 @@
+name: Performance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmarks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOMAXPROCS: "2"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - name: Run serial benchmarks including authenticated gRPC
+        run: make bench
+      - name: Summarise eight runs
+        run: |
+          {
+            echo "### Performance at $GITHUB_SHA"
+            echo '```text'
+            go version
+            go -C tools tool benchstat "$GITHUB_WORKSPACE/bench.out"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  compare:
+    # Keep the baseline and candidate on the same runner. Separate runners
+    # prevent a busy MCP benchmark from distorting gRPC tail latency.
+    if: github.repository == 'yshengliao/gortexa'
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [grpc, http, page, limit, cache, mcp]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      BASELINE: v0.28.12
+      SCENARIO: ${{ matrix.scenario }}
+      GOMAXPROCS: "2"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - name: Compare against the pre-0.29 release
+        run: |
+          test "$(git rev-parse "$BASELINE^{commit}")" = e687ee737cff08dc0b491c8ee2ec828c0b609820
+          go build -o "$RUNNER_TEMP/gortexa" ./cmd/gortexa
+          echo "### $SCENARIO at $GITHUB_SHA vs $BASELINE" >> "$GITHUB_STEP_SUMMARY"
+          "$RUNNER_TEMP/gortexa" bench --scenario "$SCENARIO" --compare "$BASELINE" \
+            --count 8 --cpu 2 --ci --max-regression 10 --report markdown >> "$GITHUB_STEP_SUMMARY"

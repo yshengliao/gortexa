@@ -1,18 +1,29 @@
 groups:
   - name: gortexa.slo
     rules:
-      # otelgrpc's StatsHandler (v0.71, default stable RPC semconv) records
-      # rpc.server.call.duration in seconds with rpc.response.status_code set
-      # to the canonical code name; the collector's Prometheus exporter turns
-      # that into the series below.
+      # otelgrpc records rpc.server.call.duration in seconds with rpc.status_code.
+      # A negative matcher also selects absent labels. Count only labelled
+      # requests on both sides and alert on missing status separately.
       - alert: ErrorBudgetFastBurn
         expr: |
-          sum(rate(rpc_server_call_duration_seconds_count{rpc_response_status_code!="OK"}[1h])) /
-          sum(rate(rpc_server_call_duration_seconds_count[1h])) > 14.4 * 0.001
+          sum(rate(rpc_server_call_duration_seconds_count{rpc_status_code!="",rpc_status_code!="OK"}[1h])) /
+          sum(rate(rpc_server_call_duration_seconds_count{rpc_status_code!=""}[1h])) > 14.4 * 0.001
         for: 2m
         labels: {severity: critical}
         annotations:
           summary: "Fast burn: error budget consumed 14.4x in 1h window"
+      - alert: RPCStatusMissing
+        expr: sum(rate(rpc_server_call_duration_seconds_count{rpc_status_code=""}[5m])) > 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "RPC traffic has no rpc_status_code label"
+      - alert: CollectorScrapeFailed
+        expr: up{job="otelcol"} == 0 or absent(up{job="otelcol"})
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Prometheus cannot scrape the OTLP collector"
       - alert: LoadSheddingSpike
         expr: increase(gortexa_load_shed_total[5m]) > 50
         for: 1m

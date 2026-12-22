@@ -136,6 +136,9 @@ func validateRequires(f protoreflect.FieldDescriptor) bool {
 // BuildIR builds the tool IR for every exposed method of a service, validating
 // the gortexa.ai.v1 constraints (name length, read_only/destructive exclusivity).
 func BuildIR(svc protoreflect.ServiceDescriptor) ([]ToolIR, error) {
+	if svc == nil {
+		return nil, fmt.Errorf("mcp: nil service descriptor")
+	}
 	var tools []ToolIR
 	methods := svc.Methods()
 	for i := 0; i < methods.Len(); i++ {
@@ -296,8 +299,8 @@ func schemaForWellKnownOrMessage(md protoreflect.MessageDescriptor, depth int) (
 		}, nil
 	case "google.protobuf.Struct":
 		return &JSONSchema{Type: "object", AdditionalProperties: true}, nil
-	case "google.protobuf.Value":
-		return nil, fmt.Errorf("google.protobuf.Value is not supported in exposed MCP tool schemas: the portable schema subset cannot express arbitrary JSON values")
+	case "google.protobuf.Value", "google.protobuf.ListValue":
+		return nil, fmt.Errorf("%s is not supported in exposed MCP tool schemas: the portable schema subset cannot express arbitrary JSON values", md.FullName())
 	case "google.protobuf.Any":
 		return nil, fmt.Errorf("google.protobuf.Any is not supported in exposed MCP tool schemas: design an explicit typed request instead")
 	default:

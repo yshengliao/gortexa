@@ -246,3 +246,84 @@ func TestBridgeMethodNotAllowedSetsAllow(t *testing.T) {
 		t.Fatalf("Allow header = %q, want %q", allow, "POST")
 	}
 }
+
+func TestBridgeAcceptPreference(t *testing.T) {
+	ts := newBridgeServer(t)
+	for _, tt := range []struct{ accept, want string }{
+		{"*/*", "application/json"},
+		{"text/*", "text/event-stream"},
+		{"application/json;q=1,text/event-stream;q=0.1", "application/json"},
+		{"text/event-stream;q=0,text/*;q=0.5,application/json", "application/json"},
+		{"*/*;q=0.5,application/json;q=0", "text/event-stream"},
+		{"text/event-stream,application/json", "text/event-stream"},
+		{"application/json;q=0,text/event-stream;q=0,*/*", ""},
+		{"text/event-stream;q=NaN,application/json;q=2", ""},
+	} {
+		resp, _ := postRaw(t, ts.URL, "application/json", tt.accept, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+		if tt.want == "" {
+			if resp.StatusCode != http.StatusNotAcceptable {
+				t.Errorf("%s: got %d, want 406", tt.accept, resp.StatusCode)
+			}
+		} else if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), tt.want) {
+			t.Errorf("%s: got %d %q, want %s", tt.accept, resp.StatusCode, resp.Header.Get("Content-Type"), tt.want)
+		}
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Add("Accept", "application/json;q=0")
+	req.Header.Add("Accept", "text/event-stream")
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("multiple Accept fields: %v", resp.Status)
+	}
+}
+
+func TestBridgeNullMethod(t *testing.T) {
+	ts := newBridgeServer(t)
+	_, raw := postRaw(t, ts.URL, "application/json", "application/json", `{"jsonrpc":"2.0","id":1,"method":null}`)
+	if id, code, ok := rpcIDAndError(t, raw); !ok || code != -32600 || id != "1" {
+		t.Fatalf("expected invalid request, got %s", raw)
+	}
+}
+
+func TestBuildIRNilService(t *testing.T) {
+	if _, err := mcp.BuildIR(nil); err == nil {
+		t.Fatal("nil service accepted")
+	}
+}
+
+func TestBridgeRejectsMalformedAndScalarParams(t *testing.T) {
+	ts := newBridgeServer(t)
+	for _, tc := range []struct {
+		params string
+		code   int
+	}{
+		{"[1,]", -32700}, {`{"key":}`, -32700}, {"true", -32600}, {"null", -32600}, {"1", -32600},
+	} {
+		body := `{"jsonrpc":"2.0","method":"ping","id":1,"params": ` + tc.params + `}`
+		for _, batch := range []bool{false, true} {
+			payload := body
+			if batch {
+				payload = "[" + body + "]"
+			}
+			_, raw := postRaw(t, ts.URL, "application/json", "application/json", payload)
+			if batch && len(raw) > 0 && raw[0] == '[' {
+				var replies []json.RawMessage
+				if err := json.Unmarshal(raw, &replies); err != nil || len(replies) != 1 {
+					t.Fatalf("batch reply %s", raw)
+				}
+				raw = replies[0]
+			}
+			if _, code, ok := rpcIDAndError(t, raw); !ok || code != tc.code {
+				t.Errorf("%s: got %s, want %d", payload, raw, tc.code)
+			}
+		}
+	}
+}

@@ -1,7 +1,6 @@
 package logic
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -14,78 +13,36 @@ import (
 )
 
 func TestResourceService(t *testing.T) {
-	s := NewResourceService()
-	now := time.Now()
-	s.now = func() *timestamppb.Timestamp {
-		return timestamppb.New(now)
+	ctx := t.Context()
+	create := func(t *testing.T, s *ResourceService, name, owner string) *resourcev1.Resource {
+		t.Helper()
+		got, err := s.CreateResource(ctx, &resourcev1.CreateResourceRequest{Resource: &resourcev1.Resource{Name: name, Owner: owner}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.GetId() == "" {
+			t.Fatal("empty id")
+		}
+		return got
 	}
-
-	ctx := context.Background()
-
-	// 1. CreateResource
 	t.Run("CreateResource", func(t *testing.T) {
-		req := &resourcev1.CreateResourceRequest{
-			Resource: &resourcev1.Resource{
-				Name:  "Test Resource",
-				Owner: "user1",
-			},
+		s := NewResourceService()
+		now := timestamppb.New(time.Now())
+		s.now = func() *timestamppb.Timestamp { return now }
+		got := create(t, s, "Test Resource", "user1")
+		want := &resourcev1.Resource{Id: got.GetId(), Name: "Test Resource", Owner: "user1", Status: resourcev1.Status_STATUS_ACTIVE, CreatedAt: now}
+		if diff := cmp.Diff(want, got, protocmp.Transform()); diff != "" {
+			t.Errorf("CreateResource (-want +got):\n%s", diff)
 		}
-		res, err := s.CreateResource(ctx, req)
-		if err != nil {
-			t.Fatalf("CreateResource failed: %v", err)
-		}
-		if res.Id == "" {
-			t.Errorf("CreateResource returned empty ID")
-		}
-		if res.Name != "Test Resource" {
-			t.Errorf("CreateResource returned wrong Name: %v", res.Name)
-		}
-		if res.Owner != "user1" {
-			t.Errorf("CreateResource returned wrong Owner: %v", res.Owner)
-		}
-		if res.Status != resourcev1.Status_STATUS_ACTIVE {
-			t.Errorf("CreateResource returned wrong Status: %v", res.Status)
-		}
-		if !res.CreatedAt.AsTime().Equal(now) {
-			t.Errorf("CreateResource returned wrong CreatedAt: %v", res.CreatedAt)
-		}
-
-		// missing resource error
-		_, err = s.CreateResource(ctx, &resourcev1.CreateResourceRequest{})
-		if err == nil {
-			t.Errorf("CreateResource with nil resource should return error")
-		}
-		if err != nil {
-			if e, ok := err.(*apperr.Error); ok {
-				if e.Category != apperr.CatInvalidArgument {
-					t.Errorf("Expected InvalidArgument, got %v", e.Category)
-				}
-			} else {
-				t.Errorf("Expected *apperr.Error, got %T", err)
-			}
+		if got, err := s.CreateResource(ctx, &resourcev1.CreateResourceRequest{}); got != nil || !apperr.Is(err, apperr.CatInvalidArgument) {
+			t.Errorf("missing resource: %v, %v", got, err)
 		}
 	})
 
-	// Setup data for other tests
-	req1 := &resourcev1.CreateResourceRequest{
-		Resource: &resourcev1.Resource{
-			Name:  "R1",
-			Owner: "owner1",
-		},
-	}
-	res1, _ := s.CreateResource(ctx, req1)
-
-	req2 := &resourcev1.CreateResourceRequest{
-		Resource: &resourcev1.Resource{
-			Name:  "R2",
-			Owner: "owner2",
-		},
-	}
-	res2, _ := s.CreateResource(ctx, req2)
-
-	// 2. GetResource
 	t.Run("GetResource", func(t *testing.T) {
-		got, err := s.GetResource(ctx, &resourcev1.GetResourceRequest{Id: res1.Id})
+		s := NewResourceService()
+		res1 := create(t, s, "R1", "owner1")
+		got, err := s.GetResource(ctx, &resourcev1.GetResourceRequest{Id: res1.GetId()})
 		if err != nil {
 			t.Fatalf("GetResource failed: %v", err)
 		}
@@ -93,29 +50,27 @@ func TestResourceService(t *testing.T) {
 			t.Errorf("GetResource mismatch (-want +got):\n%s", diff)
 		}
 
-		// Not found error
-		_, err = s.GetResource(ctx, &resourcev1.GetResourceRequest{Id: "nonexistent"})
-		if err == nil {
-			t.Errorf("GetResource with nonexistent ID should return error")
+		if got, err := s.GetResource(ctx, &resourcev1.GetResourceRequest{Id: "nonexistent"}); got != nil || !apperr.Is(err, apperr.CatNotFound) {
+			t.Errorf("unknown id: %v, %v", got, err)
 		}
-		if err != nil {
-			if e, ok := err.(*apperr.Error); ok {
-				if e.Category != apperr.CatNotFound {
-					t.Errorf("Expected NotFound, got %v", e.Category)
-				}
+		for _, req := range []*resourcev1.GetResourceRequest{nil, {}} {
+			if got, err := s.GetResource(ctx, req); got != nil || !apperr.Is(err, apperr.CatInvalidArgument) {
+				t.Errorf("missing id: %v, %v", got, err)
 			}
 		}
 	})
 
-	// 3. ListResources
 	t.Run("ListResources", func(t *testing.T) {
+		s := NewResourceService()
+		res1 := create(t, s, "R1", "owner1")
+		create(t, s, "R2", "owner2")
 		// All
 		res, err := s.ListResources(ctx, &resourcev1.ListResourcesRequest{})
 		if err != nil {
 			t.Fatalf("ListResources failed: %v", err)
 		}
-		if len(res.Resources) != 3 { // including the one from CreateResource test
-			t.Errorf("ListResources returned wrong number of resources: got %d, want 3", len(res.Resources))
+		if len(res.Resources) != 2 {
+			t.Errorf("ListResources returned wrong number of resources: got %d, want 2", len(res.Resources))
 		}
 
 		// By owner
@@ -124,17 +79,18 @@ func TestResourceService(t *testing.T) {
 			t.Fatalf("ListResources failed: %v", err)
 		}
 		if len(resOwner1.Resources) != 1 {
-			t.Errorf("ListResources returned wrong number of resources for owner1: got %d, want 1", len(resOwner1.Resources))
+			t.Fatalf("ListResources returned wrong number of resources for owner1: got %d, want 1", len(resOwner1.Resources))
 		}
 		if diff := cmp.Diff(res1, resOwner1.Resources[0], protocmp.Transform()); diff != "" {
 			t.Errorf("ListResources mismatch (-want +got):\n%s", diff)
 		}
 	})
 
-	// 4. UpdateResource
 	t.Run("UpdateResource", func(t *testing.T) {
+		s := NewResourceService()
+		res1 := create(t, s, "R1", "owner1")
 		req := &resourcev1.UpdateResourceRequest{
-			Id:     res1.Id,
+			Id:     res1.GetId(),
 			Name:   new("R1 Updated"),
 			Owner:  new("owner1"),
 			Status: resourcev1.Status_STATUS_ARCHIVED.Enum(),
@@ -143,11 +99,11 @@ func TestResourceService(t *testing.T) {
 		if err != nil {
 			t.Fatalf("UpdateResource failed: %v", err)
 		}
-		if updated.Name != "R1 Updated" {
-			t.Errorf("UpdateResource name mismatch: got %v", updated.Name)
+		if updated.GetName() != "R1 Updated" {
+			t.Errorf("UpdateResource name mismatch: got %v", updated.GetName())
 		}
-		if updated.Status != resourcev1.Status_STATUS_ARCHIVED {
-			t.Errorf("UpdateResource status mismatch: got %v", updated.Status)
+		if updated.GetStatus() != resourcev1.Status_STATUS_ARCHIVED {
+			t.Errorf("UpdateResource status mismatch: got %v", updated.GetStatus())
 		}
 
 		// Missing ID
@@ -163,15 +119,19 @@ func TestResourceService(t *testing.T) {
 		}
 	})
 
-	// 5. DeleteResource
 	t.Run("DeleteResource", func(t *testing.T) {
-		_, err := s.DeleteResource(ctx, &resourcev1.DeleteResourceRequest{Id: res2.Id})
+		s := NewResourceService()
+		res2 := create(t, s, "R2", "owner2")
+		_, err := s.DeleteResource(ctx, &resourcev1.DeleteResourceRequest{Id: res2.GetId()})
 		if err != nil {
 			t.Fatalf("DeleteResource failed: %v", err)
 		}
 
+		if got, err := s.DeleteResource(ctx, nil); got != nil || !apperr.Is(err, apperr.CatInvalidArgument) {
+			t.Errorf("missing id: %v, %v", got, err)
+		}
 		// Verify deletion
-		_, err = s.GetResource(ctx, &resourcev1.GetResourceRequest{Id: res2.Id})
+		_, err = s.GetResource(ctx, &resourcev1.GetResourceRequest{Id: res2.GetId()})
 		if err == nil {
 			t.Errorf("GetResource should fail for deleted resource")
 		}

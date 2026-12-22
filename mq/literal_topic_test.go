@@ -37,3 +37,19 @@ func TestNATSPublishRejectsWildcardTopic(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateTopicToken(t *testing.T) {
+	for _, token := range []string{"a", "tenant_1", "team-blue", "租戶"} {
+		if err := ValidateTopicToken(token); err != nil {
+			t.Errorf("token %q: %v", token, err)
+		}
+	}
+	for _, token := range []string{"", "a.b", ".", ">", "*", "a*", "a>b", "a b", "\t", "\x00", "\u00a0"} {
+		if err := ValidateTopicToken(token); !apperr.Is(err, apperr.CatInvalidArgument) {
+			t.Errorf("token %q: %v", token, err)
+		}
+	}
+	if err := ValidateLiteralTopic("a.b"); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -2,6 +2,7 @@ package kernel_test
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -96,5 +97,31 @@ func TestWithServerOptionsRunsInsideChain(t *testing.T) {
 	watchCancel()
 	if streamCalls.Load() != 1 || !streamSawClaims.Load() {
 		t.Fatalf("stream interceptor: calls=%d sawClaims=%v (want 1, true — must run after auth)", streamCalls.Load(), streamSawClaims.Load())
+	}
+}
+
+func TestSingletonInterceptorsCannotWrapAuth(t *testing.T) {
+	set, err := interceptor.NewSet(interceptor.Config{Verifier: auth.MustNewVerifier(testutil.DefaultSecret, "gortexa")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		want string
+		opt  grpc.ServerOption
+	}{
+		{"ChainUnaryInterceptor", grpc.UnaryInterceptor(set.UnaryChain()[0])},
+		{"ChainStreamInterceptor", grpc.StreamInterceptor(set.StreamChain()[0])},
+	} {
+		app, err := kernel.New(kernel.WithInterceptors(set), kernel.WithServerOptions(tc.opt))
+		if app != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: %v", tc.want, err)
+		}
+		bare, err := kernel.New(kernel.WithoutInterceptors(), kernel.WithServerOptions(tc.opt))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := bare.Shutdown(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"math"
 	"strconv"
 	"strings"
 )
@@ -151,29 +150,9 @@ func readLine(r *bufio.Reader) ([]byte, error) {
 }
 
 func parseInt(b []byte) (int64, error) {
-	if len(b) == 0 {
-		return 0, fmt.Errorf("resp: empty integer")
+	n, err := strconv.ParseInt(string(b), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("resp: invalid integer")
 	}
-	var n, sign int64 = 0, 1
-	start := 0
-	switch b[0] {
-	case '-':
-		sign, start = -1, 1
-	case '+':
-		start = 1
-	}
-	if start == len(b) {
-		return 0, fmt.Errorf("resp: no digits after sign")
-	}
-	for i := start; i < len(b); i++ {
-		if b[i] < '0' || b[i] > '9' {
-			return 0, fmt.Errorf("resp: invalid integer %q", b)
-		}
-		d := int64(b[i] - '0')
-		if n > (math.MaxInt64-d)/10 {
-			return 0, fmt.Errorf("resp: integer overflow")
-		}
-		n = n*10 + d
-	}
-	return n * sign, nil
+	return n, nil
 }

@@ -10,6 +10,8 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/test/bufconn"
 )
 
 // The metrics exporter calls checks from a bare goroutine, so a panicking check
@@ -129,4 +131,21 @@ func TestDrainEndsWatchWithNotServing(t *testing.T) {
 			t.Fatalf("Check while draining = %v %v, want NOT_SERVING", resp.GetStatus(), err)
 		}
 	})
+}
+
+func TestLoopbackWatchUsesGlobalBudgetOnly(t *testing.T) {
+	lis := bufconn.Listen(1024)
+	t.Cleanup(func() { _ = lis.Close() })
+	ctx := peer.NewContext(t.Context(), &peer.Peer{Addr: lis.Addr()})
+	g := new(grpcHealth)
+	for i := 0; i <= maxWatchersPerPeer; i++ {
+		release, err := g.acquireWatcher(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(release)
+	}
+	if g.watchers.Load() != maxWatchersPerPeer+1 || len(g.perPeer) != 0 {
+		t.Fatal("loopback accounting mismatch")
+	}
 }

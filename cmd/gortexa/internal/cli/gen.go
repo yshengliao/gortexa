@@ -39,10 +39,11 @@ func newGenCmd() *cobra.Command {
 				// The namespace becomes a path element and a proto package
 				// component; anything protoNamespace could not have produced
 				// (e.g. "../..") would write outside the project.
-				if !domainRe.MatchString(m.ProtoNamespace) {
+				if (!m.FrameworkModule || m.ProtoNamespace != "") && !domainRe.MatchString(m.ProtoNamespace) {
 					return fmt.Errorf("invalid proto_namespace %q in %s: must match [a-z][a-z0-9]*", m.ProtoNamespace, manifestFile)
 				}
 				data.Namespace = m.ProtoNamespace
+				data.FrameworkModule = m.FrameworkModule
 			}
 			return generateAPI(root, data, genOpts{noWire: noWire, skipGen: skipGen, force: force, allowBreaking: allowBreaking})
 		},

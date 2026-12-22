@@ -33,7 +33,8 @@ the single source of truth; **one h2c port** multiplexes three protocols:
   built-in JWT (HS256 with `auth.jwt_secret`, or RS256/ES256 against the
   issuer's JWKS with `auth.jwks_url`), or `Config.Authenticator` (an
   `auth.Authenticator`) for static bearer / mTLS / API-key. Add your own interceptors with
-  `kernel.WithServerOptions(...)`.
+  `kernel.WithServerOptions(grpc.ChainUnaryInterceptor(...))` or
+  `grpc.ChainStreamInterceptor`. With the stock chain enabled, singleton interceptor options are rejected at startup.
 - **One error model, three transports** — a single mapping table drives gRPC
   status, HTTP status, and MCP error envelopes. Only invalid-argument and
   unauthenticated errors forward their message; everything else surfaces a
@@ -201,6 +202,44 @@ Notes:
 | `gortexa skills install` / `list` | Wire the AI-assist skills into Claude/Codex/Copilot/Antigravity. |
 | `gortexa doctor` | Check the Go toolchain and proto tools. |
 
+### Maintenance commands in the v0.29 development CLI
+
+The v0.28.12 binary predates these commands. Build the development CLI to a
+separate path with `go build -o ./bin/gortexa ./cmd/gortexa` after bootstrap.
+Use that binary throughout the following steps.
+
+| Command | Scope |
+|---|---|
+| `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
+| `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
+| `gortexa upgrade --dry-run --to v0.28.12` | Resolve and build a consumer using temporary module files. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa migrate --dry-run` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
+| `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
+| `gortexa check` | Check tidy diffs, vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
+| `gortexa audit --scan symbol` | Run govulncheck on the selected project. Package and module scans have broader scope than reachable calls. |
+| `gortexa bench --scenario http --out before.txt` | Save raw timings. Compare a subsequent run with `--compare before.txt --ci --report markdown`. |
+
+For a new service, `gortexa create shop --framework-version v0.28.12` opts into
+the published module. Plain `create` keeps the embedded framework. For an
+existing scaffold, use a clean Git checkout and the full ID of a trusted,
+unmodified scaffold commit. Keep the original checkout for rollback.
+
+```sh
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.28.12 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.28.12 --out ../shop-next
+(cd ../shop-next && gortexa check)
+```
+
+The new checkout has its own Git history. Migration copies tracked application
+files, rewrites Go imports and regenerates bindings. It excludes ignored files
+and replaces embedded runtime packages with the module. Review the printed
+paths, port local forks separately and restore environment settings securely.
+An incorrect baseline can hide earlier customisations. If you cannot identify
+a pristine revision, keep the scaffold and migrate manually. Verify application
+behaviour before switching over. For a module upgrade, review both module
+files and run the service tests before deployment. Preserve the previous
+module files together for rollback. Avoid `gen --force` on customised logic.
+
 ## Layout
 
 | Path | What |
@@ -225,6 +264,24 @@ Notes:
   needs no services.
 - Changes per release, including every API or behaviour break, are in
   [CHANGELOG.md](CHANGELOG.md).
+
+### Local telemetry
+
+Run `make dev` first. The sample server and container use TLS by default.
+For the local plaintext Collector, scope the override to one invocation
+and keep all enabled OTLP endpoints on loopback:
+
+```sh
+GORTEXA_OBSERV__OTLP_INSECURE=true \
+GORTEXA_OBSERV__TRACING_OTLP=127.0.0.1:4317 \
+GORTEXA_OBSERV__METRICS_OTLP=127.0.0.1:4317 \
+GORTEXA_OBSERV__LOGS_OTLP=127.0.0.1:4317 make run
+```
+
+For remote export, set `GORTEXA_OBSERV__OTLP_INSECURE=false` explicitly
+if upgrading from an older configuration that enabled plaintext.
+Run `make test-monitoring` with Docker Compose v2, jq and curl to check
+the exported RPC labels and Prometheus rules without starting the full stack.
 
 ### Local Grafana
 
@@ -424,61 +481,61 @@ token，即使尚未過期。程式可透過上述兩種建構函式傳入 `auth
 
 </details>
 
+## Plan for v0.29.x
+
+The remaining work before 1.0 is planned on the v0.29.x line. These targets
+describe proposed scope. Use the [changelog](CHANGELOG.md) to check what has
+shipped. Keep extensions opt-in and preserve existing consumer behaviour
+throughout the patch series.
+
+| Target | Work | Acceptance evidence |
+|---|---|---|
+| v0.29.0 | CLI maintenance, performance and monitoring | Two generations of scaffolds, custom code preservation, six benchmark comparisons, end-to-end metrics |
+| v0.29.1 | Single-attempt HTTP calls and fenced database leases | A lost reply leaves one recorded attempt and an unknown outcome. A stale worker cannot finalise a newer claim. |
+| v0.29.2 | Tenant request signing, operator scope and HTTP idempotency | Verified actor, rotation, tenant isolation and one handler execution for 50 overlapping retries |
+| v0.29.3 | PostgreSQL readiness and advisory locks, required workers, configuration sources | Failover, lock loss, worker stalls and consistent override groups |
+| v0.29.4 | Per-instance metrics, audit events and telemetry settings | Bounded route labels, registry isolation, redaction and endpoint validation |
+| v0.29.5 | Optional outbox and fault-injection helpers | Isolated database checks, replay equivalence and redrive after a sink outage |
+| v0.29.6 and later patches | Dependency review and API freeze | Consumer builds, compatibility checks, migration and rollback rehearsal |
+
 ## Performance
 
-Freshly measured on an **Apple M1** (`go1.26.5`, `darwin/arm64`) with
-`go test -benchmem -count=8` summarized by `benchstat` — reproduce with
-**`make bench`**. `allocs/op` and `B/op` are the machine-independent signals
-(they match earlier CI-host runs exactly); `ns/op` is host-specific (an M1 runs
-faster than the shared CI Xeon these paths were previously reported on).
+Run `GOMAXPROCS=2 make bench` with the same Go toolchain on both revisions.
+The target runs packages one at a time, saves eight samples in `bench.out`
+and summarises them with the project's pinned `benchstat`. The manual
+**Performance** workflow runs the same suite. Six separate jobs compare the
+HTTP, gRPC, pagination, rate limiter, cache and MCP cases with v0.28.12.
+Each job runs both builds on one runner and requires eight samples per side.
+A significant regression over 10% in a tracked metric fails the comparison. Compare on the same host with
+identical benchmark files, as runner load and compiler versions affect results.
 
-**Framework hot paths** (Apple M1, `go1.26.5`, benchstat median of 8):
+The following medians compare v0.28.12 with the v0.29.0 working tree on
+Go 1.27.5, Linux ARM64 in OrbStack, with two CPUs and 1 GiB of memory.
+The test alternated revision order over eight rounds. Each round used
+1,500 requests for gRPC, a 250 ms target for in-memory pagination and
+a 180 ms target for the other microbenchmarks.
 
-| Hot path | benchmark | ns/op | B/op | allocs/op |
-|---|---|--:|--:|--:|
-| Error resolve → gRPC status (3-transport map) | `ErrorResolve` | ~70 | 104 | 2 |
-| Rate-limiter `Allow` (sharded, serial) | `RateLimiterAllow` | ~130 | 0 | 0 |
-| Rate-limiter `Allow` (parallel) | `RateLimiterAllowParallel` | ~38 | 0 | 0 |
-| MCP tool downgrade (per tool) | `DowngradeMCP` | ~10 | 2 | 1 |
-| MCP `tools/list` (memoized) | `ToolsListMemoized` | ~142 | 360 | 3 |
-| Resource clone (proto deep-copy) | `ResourceClone` | ~121 | 176 | 2 |
-| Resource get (in-memory store) | `GetResource` | ~131 | 176 | 2 |
-| Interceptor chain, auth skipped (health/reflection path) | `ChainUnaryAuthSkipped` | ~1,552 | 1,969 | 27 |
-| Interceptor chain, authenticated (8 stages, unary) | `ChainUnaryJWT` | see below | 5,680 | 80 |
+| Workload | v0.28.12 | Working tree |
+|---|---:|---:|
+| Authenticated gRPC list, requests/s | 537 | 7,067 |
+| Same calls, median of round p99s | 15.26 ms | 2.24 ms |
+| In-memory list, first 50 of 10,000, allocated per call | 1,799 KiB | 10.83 KiB |
+| Rate limiter, native TCP over IPv4 | 189 ns | 112 ns |
+| Rate limiter, trusted gateway metadata | 441 ns | 121 ns |
+| MCP `tools/list`, HTTP handler | 6.03 µs | 5.37 µs |
 
-The paths that must never allocate (rate-limiter `Allow`) hold at **0 allocs/op**.
+`BenchmarkGRPCListPage` uses four callers on a warmed loopback h2c connection
+with HS256 verification. The client and server share the CPU budget. The
+example service scans an in-memory map and clones only the returned page.
+Test your own storage and network before planning capacity. For an isolated
+measurement of the interceptor chain, use `ChainUnaryJWT` for authenticated
+traffic and `ChainUnaryAuthSkipped` for the health and reflection paths.
 
-A correction worth stating plainly: the `~1,552 ns / 27 allocs` row was
-previously labelled "full interceptor chain (8 stages)", but the benchmark
-behind it sets `AuthSkip` to always return true, so the auth stage returns
-before any HS256 verification, metadata lookup or JWT parse. It measures the
-health and reflection path, not a normal request. The authenticated row is the
-one a capacity plan needs: **80 allocs/op**, about 2.9x the figure this table
-used to publish as the eight-stage cost. Both benchmarks now ship, named for
-what they measure.
-
-The `B/op` and `allocs/op` columns are the machine-independent signals and
-reproduce the earlier CI-host numbers for every row except the chain ones,
-which were re-measured when the authenticated variant was added.
-
-**The `errors.AsType` win (historical, same-toolchain A/B).** The three-transport
-error resolver swapped the reflection-based `errors.As` for Go 1.26's generic
-`errors.AsType[*Error]`, removing one allocation per resolve. The `before` row
-needs the pre-swap code, so it is kept as the original measurement (`go1.26.4`,
-`BenchmarkErrorResolve`, n=8, on a 2.8 GHz host); the durable result is the
-**allocation** reduction, which the M1 run above still confirms at **104 B / 2
-allocs**:
-
-| `resolve` via | ns/op | B/op | allocs/op |
-|---|--:|--:|--:|
-| `errors.As` (before) | 242.3 | 112 | 3 |
-| `errors.AsType` (after) | 144.8 | 104 | **2** |
-| **Δ** | **−40%** | **−7%** | **−33%** (p=0.000) |
-
-`BenchmarkBridgeHandlePost` separately drives a **512 KB** MCP request through the
-full HTTP → JSON-RPC → dispatch path: on the M1 it runs in ~3.53 ms at 1.55 MiB /
-115 allocs, where the read/parse of the large body dominates — it measures
-end-to-end large-body handling rather than any single hot path.
+`RateLimiterAllow` uses a preformatted IPv4 address. Only that fixture and
+its parallel variant reported zero allocations among the limiter cases.
+`RateLimiterTransport` measured one allocation per call on native TCP and
+the gateway. The 512 KiB padded MCP request in `BridgeHandlePost` showed
+no significant change in elapsed time.
 
 ## Provenance
 

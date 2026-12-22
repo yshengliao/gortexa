@@ -345,7 +345,7 @@ func (g *grpcHealth) acquireWatcher(ctx context.Context) (release func(), err er
 // IPv6 aggregated to its /64. ok is false when there is no network peer.
 func watcherPeerKey(ctx context.Context) (key string, ok bool) {
 	p, found := peer.FromContext(ctx)
-	if !found || p.Addr == nil {
+	if !found || p.Addr == nil || p.Addr.Network() == "bufconn" {
 		return "", false
 	}
 	host := p.Addr.String()

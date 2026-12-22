@@ -40,7 +40,7 @@ type extraListener struct {
 	claimed atomic.Bool
 }
 
-// WithExtraListener serves h on lis alongside the main port, under the same
+// WithExtraListener serves a required, non-nil h on lis under the same
 // graceful-shutdown lifecycle. Use it for an ops surface (pprof, a custom
 // metrics or health handler) on a separate — e.g. internal-only — listener. The
 // main single h2c port is unchanged; this is purely additive and opt-in.

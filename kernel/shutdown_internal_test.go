@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/yshengliao/gortexa/config"
@@ -293,5 +295,72 @@ func TestRunBindFailureRunsShutdownHooks(t *testing.T) {
 	}
 	if !hookRan {
 		t.Fatal("Run() bind-failure path must still run shutdown hooks (telemetry flush)")
+	}
+}
+
+func TestRejectNilHandlersAndOptions(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lis.Close() })
+	for _, opt := range []Option{WithExtraListener(lis, nil), WithExtraListenerConfig(lis, nil, HTTPServerConfig{}), WithServerOptions(nil)} {
+		if _, err := New(WithoutInterceptors(), opt); err == nil {
+			t.Error("accepted nil handler or server option")
+		}
+	}
+}
+
+func TestBindFailureSkipsReadinessGrace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := &config.Config{Server: config.ServerConfig{Addr: "127.0.0.1:99999", ShutdownDelay: time.Hour, ShutdownTimeout: time.Second}}
+		closed := false
+		app, err := New(WithConfig(cfg), WithLogger(quiet()), WithoutInterceptors(), WithResource(func(context.Context) error { closed = true; return nil }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if err := app.Run(t.Context()); err == nil {
+			t.Fatal("unexpected bind success")
+		}
+		if !closed || time.Since(start) >= time.Hour {
+			t.Fatalf("closed=%t, elapsed=%v", closed, time.Since(start))
+		}
+	})
+}
+
+func TestCancelledBindPreservesRealErrorsAndClosesOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		bind error
+	}{
+		{"before Run", nil},
+		{"during lookup", &net.OpError{Op: "listen", Err: context.Canceled}},
+		{"other failure", net.ErrClosed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			a, err := New(WithoutInterceptors(), WithShutdownHook(func(context.Context) error { calls++; return nil }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if tc.bind == nil {
+				err = a.Run(ctx)
+			} else {
+				err = a.bindFailure(ctx, tc.bind)
+			}
+			if tc.bind == net.ErrClosed {
+				if !errors.Is(err, net.ErrClosed) {
+					t.Fatalf("lost bind error: %v", err)
+				}
+			} else if err != nil {
+				t.Fatalf("cancel returned %v", err)
+			}
+			if err := a.Shutdown(t.Context()); err != nil || calls != 1 {
+				t.Fatalf("shutdown: calls=%d err=%v", calls, err)
+			}
+		})
 	}
 }

@@ -146,30 +146,32 @@ func runWithConfig(ctx context.Context, cfg *config.Config) error {
 		return fmt.Errorf("setup logs: %w", err)
 	}
 
-	traceShutdown, err := observability.SetupTracing(ctx, cfg.Observ)
+	// Keep partial setup bounded. Once constructed, the app owns the hooks
+	// and the loopback connection. Shutdown is idempotent after Run.
+	var app *kernel.App
+	var traceShutdown, metricShutdown observability.ShutdownFunc
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if app != nil {
+			_ = app.Shutdown(flushCtx)
+			return
+		}
+		for _, shutdown := range []observability.ShutdownFunc{traceShutdown, metricShutdown, logShutdown} {
+			if shutdown != nil {
+				_ = shutdown(flushCtx)
+			}
+		}
+	}()
+
+	traceShutdown, err = observability.SetupTracing(ctx, cfg.Observ)
 	if err != nil {
 		return fmt.Errorf("setup tracing: %w", err)
 	}
-	metricShutdown, err := observability.SetupMetrics(ctx, cfg.Observ)
+	metricShutdown, err = observability.SetupMetrics(ctx, cfg.Observ)
 	if err != nil {
 		return fmt.Errorf("setup metrics: %w", err)
 	}
-	// If runWithConfig returns before app.Run takes over lifecycle, flush the
-	// telemetry providers here so a startup failure after observability setup
-	// still exports buffered spans/metrics/logs. Once the app starts, its
-	// shutdown hooks own this, so the guard below skips the double-flush.
-	appStarted := false
-	defer func() {
-		if appStarted {
-			return
-		}
-		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = traceShutdown(flushCtx)
-		_ = metricShutdown(flushCtx)
-		_ = logShutdown(flushCtx)
-	}()
-
 	// Governance metrics use the global meter provider installed by SetupMetrics
 	// (a no-op provider when no OTLP endpoint is configured, so this is safe).
 	govMetrics, err := observability.NewGovernanceMetrics()
@@ -203,7 +205,7 @@ func runWithConfig(ctx context.Context, cfg *config.Config) error {
 		log.Warn("inflight load shedding is disabled (server.load_shedding.max_inflight=0)")
 	}
 
-	app, err := kernel.New(
+	app, err = kernel.New(
 		kernel.WithConfig(cfg),
 		kernel.WithLogger(log),
 		kernel.WithInterceptors(set),
@@ -258,7 +260,6 @@ func runWithConfig(ctx context.Context, cfg *config.Config) error {
 	app.SetMCPHandler(bridge.Handler())
 
 	log.Info("gortexa starting", "addr", cfg.Server.Addr)
-	appStarted = true // app.Run owns telemetry shutdown from here (kernel hooks)
 	return app.Run(ctx)
 }
 

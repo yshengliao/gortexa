@@ -194,6 +194,9 @@ jobs:
       - name: Test (race)
         run: make test
 
+      - name: Verify Collector metrics and Prometheus alerts
+        run: make test-monitoring
+
       - name: Test (integration)
         run: make test-integration
         env:

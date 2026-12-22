@@ -86,3 +86,14 @@ func TestReadReplyRejectsMisframedBulk(t *testing.T) {
 		t.Fatal("want CRLF-termination error")
 	}
 }
+
+func TestParseIntBounds(t *testing.T) {
+	if got, err := parseInt([]byte("-9223372036854775808")); err != nil || got != -1<<63 {
+		t.Fatalf("min int64: %d, %v", got, err)
+	}
+	for _, s := range []string{"-9223372036854775809", "9223372036854775808", "-", "1_0"} {
+		if _, err := parseInt([]byte(s)); err == nil {
+			t.Errorf("accepted %q", s)
+		}
+	}
+}
