@@ -209,7 +209,7 @@ new CLI in a separate directory and check its version before migration.
 
 ```sh
 cli_dir=$(mktemp -d)
-GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.4
+GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.5
 export PATH="$cli_dir:$PATH"
 gortexa version
 ```
@@ -218,7 +218,7 @@ gortexa version
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.29.4` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa upgrade --dry-run --to v0.29.5` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
 | `gortexa migrate --dry-run` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
 | `gortexa check` | Check tidy diffs, vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
@@ -231,14 +231,14 @@ files outside the module if you do not use version control. The two files are
 published separately. If an upgrade is interrupted, restore both from the
 same revision before retrying. Rebuild and test with your deployment tags.
 
-For a new service, `gortexa create shop --framework-version v0.29.4` opts into
+For a new service, `gortexa create shop --framework-version v0.29.5` opts into
 the published module. Plain `create` keeps the embedded framework. For an
 existing scaffold, use a clean Git checkout and the full ID of a trusted,
 unmodified scaffold commit. Keep the original checkout for rollback.
 
 ```sh
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.4 --dry-run
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.4 --out ../shop-next
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.5 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.5 --out ../shop-next
 (cd ../shop-next && gortexa check)
 ```
 
@@ -681,6 +681,39 @@ Use cleartext only for local development with explicit `OTLPInsecure`.
 The Collector receives both signals on gRPC port 4317 and sends traces to
 Jaeger over OTLP and metrics to its Prometheus exporter. Run
 `make test-monitoring` to check a real trace ID and both RPC statuses.
+
+### Transactional outbox and test fixtures in v0.29.5
+
+Create a `storage/outbox` store with a pool, an application-owned table,
+positive retry limits, initial and maximum backoff, and a publish timeout
+shorter than the claim lease. Review `Schema()` in your migration. Index
+pending due times and unfinished rows by ordering key and sequence. Call
+`Enqueue(ctx, tx, message)` in the business transaction. Roll it back on
+error. Never reuse message IDs. Use non-empty keys for ordered delivery and
+acquire multiple keys in a consistent order within each transaction.
+
+Poll `Dispatch` from a worker with a bounded context. Each call handles at
+most one message and releases the database connection before publishing.
+The publisher must honour cancellation. Allow for database latency when
+setting the timeout. Poll other keys after errors, with a delay on idle or
+unavailable storage. A crash or lost acknowledgement can repeat delivery.
+Deduplicate on the stable ID in the consumer's own transaction. A lease
+cannot stop an external call already in progress.
+
+A parked head blocks its key. Inspect `Parked` and call `Redrive` after
+the sink recovers. `Prune` only removes delivered messages beyond retention.
+Refresh `Counts` in the background for the SLI snapshot. The application
+owns access control and audit records for redrive operations.
+
+Use `testutil/commandtest` only with synthetic keys and isolated handlers.
+Run a named `Phase` for each load or fault window. Replays follow completed
+responses. `Provider` records attempts before injecting a failure, timeout
+or lost reply. In `AwaitRecovery`, check the backlog and assert that
+uncertain outcomes remain unresolved. Install `testutil/pgtest.Guard`
+on the pool configuration before opening any test connection. Use a
+dedicated loopback fixture with a narrowly scoped database pattern, role
+and major version. Identity checks cannot distinguish two identical local
+clusters, so keep production credentials and forwarded ports out of tests.
 
 ### Release acceptance
 

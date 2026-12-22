@@ -21,6 +21,7 @@ import (
 	"github.com/yshengliao/gortexa/httpmw/idempotency"
 	"github.com/yshengliao/gortexa/httpmw/idempotency/pgstore"
 	"github.com/yshengliao/gortexa/httpmw/signature"
+	"github.com/yshengliao/gortexa/testutil/commandtest"
 )
 
 func commandStore(t *testing.T, ctx context.Context) (*pgstore.PostgresStore, *pgxpool.Pool, string) {
@@ -192,5 +193,73 @@ func TestIdempotencySignedConcurrency(t *testing.T) {
 	}
 	if calls.Load() != 4 {
 		t.Fatal("transient failure recorded")
+	}
+}
+
+func TestSignedPhase(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	store, pool, table := commandStore(t, ctx)
+	signers := []commandtest.Signer{
+		{Principal: signature.Principal{Tenant: "first"}, Secret: bytes.Repeat([]byte("x"), 32)},
+		{Principal: signature.Principal{Tenant: "second"}, Secret: bytes.Repeat([]byte("y"), 32)},
+	}
+	keys := map[signature.Principal][]signature.Key{}
+	for _, s := range signers {
+		keys[s.Principal] = []signature.Key{{Secret: s.Secret}}
+	}
+	auth, err := signature.New(signature.Config{Keys: keys, MaxAge: time.Minute, MaxBodyBytes: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mw, err := idempotency.Middleware(idempotency.Config{Store: store, Scope: signature.Scope, Required: true, Lease: time.Minute, TTL: time.Hour, MaxBodyBytes: 256, MaxResponseBytes: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var executed atomic.Int64
+	commands := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		executed.Add(1)
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Set-Cookie", "private")
+		_, _ = io.WriteString(w, signature.Scope(r)+"\x00"+r.Header.Get("Idempotency-Key"))
+	}))
+	var first, second atomic.Int64
+	h := auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		commands.ServeHTTP(w, r)
+		if w.Header().Get(idempotency.ReplayHeader) == "true" {
+			principal, _ := signature.FromContext(r.Context())
+			switch principal.Tenant {
+			case "first":
+				first.Add(1)
+			case "second":
+				second.Add(1)
+			}
+		}
+	}))
+	req := httptest.NewRequest("POST", "/commands", nil)
+	req.Header.Set("Idempotency-Key", "one")
+	if err := signers[0].Sign(req, time.Now(), 256); err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Idempotency-Key", "changed")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	report, err := (commandtest.Phase{Name: "normal", Signers: signers, Path: "/commands", Body: []byte("{}"), Count: 100, Concurrency: 8, ReplayPercent: 50}).Run(ctx, h)
+	if err != nil || report.Requests != 150 || report.Replays != 50 || report.PerSecond <= 0 || report.P99 < report.P50 || executed.Load() != 100 {
+		t.Fatal(report, err, executed.Load())
+	}
+	if first.Load() != 25 || second.Load() != 25 {
+		t.Fatalf("replays per tenant: %d/%d", first.Load(), second.Load())
+	}
+	t.Logf("%+v replays per tenant: %d/%d", report, first.Load(), second.Load())
+	if err := commandtest.AwaitRecovery(ctx, time.Millisecond, func(ctx context.Context) (bool, error) {
+		var n, scopes int
+		err := pool.QueryRow(ctx, "SELECT count(*),count(distinct scope) FROM "+table+" WHERE status=200").Scan(&n, &scopes)
+		return n == 100 && scopes == 2, err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
