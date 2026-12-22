@@ -283,6 +283,34 @@ esac`)
 	read(target+".previous", "my-build")
 }
 
+func TestUpgradeProtectsNestedModule(t *testing.T) {
+	repo := t.TempDir()
+	root := filepath.Join(repo, "services", "shop")
+	writeFixture(t, filepath.Join(root, "go.mod"), "module example.org/shop\n")
+	writeFixture(t, filepath.Join(root, "go.sum"), "original\n")
+	gitRun(t, repo, "init", "-q")
+	gitRun(t, repo, "add", "-A")
+	gitRun(t, repo, "commit", "-qm", "baseline")
+	t.Chdir(root)
+	t.Setenv("GOWORK", "off")
+	cmd := newRootCmd()
+	cmd.SetContext(t.Context())
+	writeFixture(t, filepath.Join(repo, "go.mod"), "module example.org/unrelated\n")
+	if err := checkConsumer(cmd, root); err != nil {
+		t.Fatalf("unrelated changes blocked clean module: %v", err)
+	}
+	for _, name := range []string{"go.mod", "go.sum"} {
+		writeFixture(t, name, "local edits\n")
+		if name == "go.sum" {
+			gitRun(t, root, "add", name)
+		}
+		if err := checkConsumer(cmd, root); err == nil || !strings.Contains(err.Error(), "local changes") {
+			t.Errorf("missed local changes to %s: %v", name, err)
+		}
+		gitRun(t, root, "restore", "--staged", "--worktree", "--", name)
+	}
+}
+
 func TestUpgradeProtectsWorkspace(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeFixture(t, "go.mod", "module example.org/tenant\n")
