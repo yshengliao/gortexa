@@ -11,6 +11,26 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.28.11] - 2026-12-22
+
+### Added
+
+- Configure the sample server through `server.rate_limit`,
+  `server.circuit_breaker` and `server.load_shedding`. Defaults are unchanged.
+- `kernel.WithResource` closes resources in reverse registration order after
+  drain and before shutdown hooks, sharing the hook deadline. Adapt pool
+  probes with `health.Ping`.
+- `httpcompat.NewServeMuxWithErrorEnvelope` and `httpcompat.WriteError` let
+  gateway and plain HTTP handlers wrap the same client-safe error body.
+
+### Security
+
+- DB spans omit SQL and driver error text by default. Dashboards using
+  `db.statement` should count `db.query` spans instead. Opt in to SQL only
+  for safe parameterised statements via `NewDBTracer(tp).WithStatement()`.
+  This does not enable driver error text.
+- Exclude local review notes from the Docker build context.
+
 ## [0.28.10] - 2026-12-21
 
 ### Added
@@ -366,7 +386,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.10...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.11...HEAD
+[0.28.11]: https://github.com/yshengliao/gortexa/compare/v0.28.10...v0.28.11
 [0.28.10]: https://github.com/yshengliao/gortexa/compare/v0.28.9...v0.28.10
 [0.28.9]: https://github.com/yshengliao/gortexa/compare/v0.28.8...v0.28.9
 [0.28.8]: https://github.com/yshengliao/gortexa/compare/v0.28.7...v0.28.8

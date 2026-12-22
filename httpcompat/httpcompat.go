@@ -8,6 +8,7 @@ package httpcompat
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"github.com/yshengliao/gortexa/interceptor"
 	"github.com/yshengliao/gortexa/internal/clientip"
 	"github.com/yshengliao/gortexa/internal/httplimits"
+	"github.com/yshengliao/gortexa/internal/requestid"
 )
 
 // MaxRequestBytes bounds a gateway JSON request body. It is an alias for the
@@ -120,8 +122,21 @@ func writeStatusJSON(w http.ResponseWriter, status int, code, message string) {
 
 // NewServeMux builds the gateway mux wired to the error registry.
 func NewServeMux(reg *apperr.Registry) *runtime.ServeMux {
+	return NewServeMuxWithErrorEnvelope(reg, nil)
+}
+
+// ErrorEnvelope builds a JSON value from the registry's client-safe fields.
+// It never receives a raw error. A nil envelope keeps the default body.
+type ErrorEnvelope func(apperr.ErrorBody) any
+
+// NewServeMuxWithErrorEnvelope customises unary and routing errors. Stream
+// errors retain the gateway framing and the normal registry status mapping.
+func NewServeMuxWithErrorEnvelope(reg *apperr.Registry, envelope ErrorEnvelope) *runtime.ServeMux {
+	if reg == nil {
+		reg = apperr.Default
+	}
 	return runtime.NewServeMux(
-		runtime.WithErrorHandler(errorHandler(reg)),
+		runtime.WithErrorHandler(errorHandler(reg, envelope)),
 		// Mid-stream errors go through the same registry as unary errors, so a
 		// server-streaming handler can't serialize raw err.Error() text.
 		runtime.WithStreamErrorHandler(func(_ context.Context, err error) *status.Status {
@@ -134,7 +149,7 @@ func NewServeMux(reg *apperr.Registry) *runtime.ServeMux {
 		// when the caller sends "TE: trailers"; no trailer is part of the
 		// contract, so none is exposed.
 		runtime.WithOutgoingTrailerMatcher(func(string) (string, bool) { return "", false }),
-		runtime.WithRoutingErrorHandler(routingErrorHandler(reg)),
+		runtime.WithRoutingErrorHandler(routingErrorHandler(envelope)),
 		runtime.WithMetadata(clientIPMetadata),
 	)
 }
@@ -201,12 +216,10 @@ func outgoingHeaderMatcher(key string) (string, bool) {
 // routingErrorHandler preserves a 405 for a known path hit with the wrong method
 // instead of the gateway default, which reports method-not-allowed as
 // Unimplemented (HTTP 501).
-func routingErrorHandler(reg *apperr.Registry) runtime.RoutingErrorHandlerFunc {
+func routingErrorHandler(envelope ErrorEnvelope) runtime.RoutingErrorHandlerFunc {
 	return func(ctx context.Context, mux *runtime.ServeMux, m runtime.Marshaler, w http.ResponseWriter, r *http.Request, httpStatus int) {
 		if httpStatus == http.StatusMethodNotAllowed {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			_, _ = w.Write([]byte(`{"code":"method_not_allowed","message":"method not allowed"}`))
+			writeError(ctx, w, r, m, httpStatus, apperr.ErrorBody{Code: "method_not_allowed", Message: "method not allowed"}, envelope)
 			return
 		}
 		runtime.DefaultRoutingErrorHandler(ctx, mux, m, w, r, httpStatus)
@@ -214,37 +227,60 @@ func routingErrorHandler(reg *apperr.Registry) runtime.RoutingErrorHandlerFunc {
 }
 
 // errorHandler renders gateway errors via the shared 3-way mapping.
-func errorHandler(reg *apperr.Registry) runtime.ErrorHandlerFunc {
+func errorHandler(reg *apperr.Registry, envelope ErrorEnvelope) runtime.ErrorHandlerFunc {
 	return func(ctx context.Context, _ *runtime.ServeMux, m runtime.Marshaler, w http.ResponseWriter, r *http.Request, err error) {
 		code, body := reg.ToHTTP(err)
-		if rid := r.Header.Get("X-Request-Id"); interceptor.ValidRequestID(rid) {
-			body.RequestID = rid
-		}
-		// The success path forwards the server-minted request id through
-		// outgoingHeaderMatcher; this custom error handler bypasses that machinery,
-		// so recover the id from the gRPC server metadata when the caller supplied
-		// none. Without this, an error response to a caller that sent no inbound
-		// X-Request-Id carries the id in neither the header nor the body, leaving the
-		// client with nothing to correlate on. RequestID() sets the header metadata
-		// before the handler runs, so it is present even on error/trailers-only.
-		if body.RequestID == "" {
-			if md, ok := runtime.ServerMetadataFromContext(ctx); ok {
-				if vals := md.HeaderMD.Get(interceptor.RequestIDMetadataKey); len(vals) > 0 && interceptor.ValidRequestID(vals[0]) {
-					body.RequestID = vals[0]
-				}
+		writeError(ctx, w, r, m, code, body, envelope)
+	}
+}
+
+// WriteError renders an application error for a plain net/http handler using
+// the same registry, request ID and JSON envelope as the gateway.
+func WriteError(w http.ResponseWriter, r *http.Request, reg *apperr.Registry, err error, envelope ErrorEnvelope) {
+	if reg == nil {
+		reg = apperr.Default
+	}
+	code, body := reg.ToHTTP(err)
+	writeError(r.Context(), w, r, jsonMarshaler(), code, body, envelope)
+}
+
+func writeError(ctx context.Context, w http.ResponseWriter, r *http.Request, m runtime.Marshaler, code int, body apperr.ErrorBody, envelope ErrorEnvelope) {
+	if rid, ok := requestid.From(r.Context()); ok {
+		body.RequestID = rid
+	} else if ids := r.Header.Values("X-Request-Id"); len(ids) == 1 && interceptor.ValidRequestID(ids[0]) {
+		body.RequestID = ids[0]
+	}
+	// The success path forwards the server-minted request id through
+	// outgoingHeaderMatcher; this custom error handler bypasses that machinery,
+	// so recover the id from the gRPC server metadata when the caller supplied
+	// none. Without this, an error response to a caller that sent no inbound
+	// X-Request-Id carries the id in neither the header nor the body, leaving the
+	// client with nothing to correlate on. RequestID() sets the header metadata
+	// before the handler runs, so it is present even on error/trailers-only.
+	if body.RequestID == "" {
+		if md, ok := runtime.ServerMetadataFromContext(ctx); ok {
+			if vals := md.HeaderMD.Get(interceptor.RequestIDMetadataKey); len(vals) > 0 && interceptor.ValidRequestID(vals[0]) {
+				body.RequestID = vals[0]
 			}
 		}
-		if body.RequestID != "" {
-			w.Header().Set("X-Request-Id", body.RequestID)
-		}
-		w.Header().Set("Content-Type", m.ContentType(body))
-		buf, mErr := m.Marshal(body)
-		if mErr != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = w.Write([]byte(`{"code":"internal","message":"internal error"}`))
-			return
-		}
-		w.WriteHeader(code)
-		_, _ = w.Write(buf)
 	}
+	if body.RequestID != "" {
+		w.Header().Set("X-Request-Id", body.RequestID)
+	}
+	var buf []byte
+	var mErr error
+	if envelope == nil {
+		w.Header().Set("Content-Type", m.ContentType(body))
+		buf, mErr = m.Marshal(body)
+	} else {
+		w.Header().Set("Content-Type", "application/json")
+		buf, mErr = json.Marshal(envelope(body))
+	}
+	if mErr != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"code":"internal","message":"internal error"}`))
+		return
+	}
+	w.WriteHeader(code)
+	_, _ = w.Write(buf)
 }

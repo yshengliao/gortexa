@@ -122,8 +122,9 @@ func TestServeErrorPathTearsDown(t *testing.T) {
 	defer testutil.AssertNoLeak(t)
 
 	cfg := &config.Config{Server: config.ServerConfig{ShutdownTimeout: time.Second}}
-	var hookRan bool
+	var hookRan, closed bool
 	app, err := New(WithConfig(cfg), WithLogger(quiet()), WithoutInterceptors(),
+		WithResource(func(context.Context) error { closed = true; return nil }),
 		WithShutdownHook(func(context.Context) error { hookRan = true; return nil }))
 	if err != nil {
 		t.Fatal(err)
@@ -150,6 +151,9 @@ func TestServeErrorPathTearsDown(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("serve did not return on a listener error")
+	}
+	if !closed {
+		t.Fatal("resource leaked on serve error")
 	}
 	if !hookRan {
 		t.Fatal("serve error path must still run shutdown hooks")
@@ -273,8 +277,9 @@ func TestRunBindFailureRunsShutdownHooks(t *testing.T) {
 	t.Cleanup(func() { _ = busy.Close() })
 
 	cfg := &config.Config{Server: config.ServerConfig{Addr: busy.Addr().String(), ShutdownTimeout: time.Second}}
-	var hookRan bool
+	var hookRan, closed bool
 	app, err := New(WithConfig(cfg), WithLogger(quiet()), WithoutInterceptors(),
+		WithResource(func(context.Context) error { closed = true; return nil }),
 		WithShutdownHook(func(context.Context) error { hookRan = true; return nil }))
 	if err != nil {
 		t.Fatal(err)
@@ -282,6 +287,9 @@ func TestRunBindFailureRunsShutdownHooks(t *testing.T) {
 
 	if err := app.Run(context.Background()); err == nil {
 		t.Fatal("Run() on an occupied address = nil, want the bind error")
+	}
+	if !closed {
+		t.Fatal("resource not closed on bind failure")
 	}
 	if !hookRan {
 		t.Fatal("Run() bind-failure path must still run shutdown hooks (telemetry flush)")

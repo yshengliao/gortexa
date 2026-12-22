@@ -73,11 +73,39 @@ type ServerConfig struct {
 	// only on a connection with no streams) ends. The deadline is cleared on
 	// the first successful read, so a slow body or a long-lived stream is not
 	// affected. Zero means the default (30s); a negative value disables it.
-	GRPCFirstMessageTimeout time.Duration `koanf:"grpc_first_message_timeout"`
-	EnableCORS              bool          `koanf:"enable_cors"`
-	CORSOrigins             []string      `koanf:"cors_origins"`
-	OpenAPI                 bool          `koanf:"openapi"`
-	Reflection              bool          `koanf:"reflection"`
+	GRPCFirstMessageTimeout time.Duration        `koanf:"grpc_first_message_timeout"`
+	EnableCORS              bool                 `koanf:"enable_cors"`
+	CORSOrigins             []string             `koanf:"cors_origins"`
+	OpenAPI                 bool                 `koanf:"openapi"`
+	Reflection              bool                 `koanf:"reflection"`
+	RateLimit               RateLimitConfig      `koanf:"rate_limit"`
+	CircuitBreaker          CircuitBreakerConfig `koanf:"circuit_breaker"`
+	LoadShedding            LoadSheddingConfig   `koanf:"load_shedding"`
+}
+
+// RateLimitConfig configures the per-peer token-bucket rate limiter. RPS == 0
+// disables rate limiting. Zero values on Burst (1), TTL (10m), and MaxEntries
+// (100000) fall back to the interceptor's built-in defaults.
+type RateLimitConfig struct {
+	RPS        float64       `koanf:"rps"`
+	Burst      int           `koanf:"burst"`
+	TTL        time.Duration `koanf:"ttl"`
+	MaxEntries int           `koanf:"max_entries"`
+}
+
+// CircuitBreakerConfig configures the per-method circuit breaker.
+// MaxFailures == 0 disables the breaker. Zero values on OpenInterval (5s) and
+// HalfOpenMax (1) fall back to the interceptor's built-in defaults.
+type CircuitBreakerConfig struct {
+	MaxFailures  int           `koanf:"max_failures"`
+	OpenInterval time.Duration `koanf:"open_interval"`
+	HalfOpenMax  int           `koanf:"half_open_max"`
+}
+
+// LoadSheddingConfig configures the inflight request/stream budget.
+// MaxInflight == 0 disables inflight shedding.
+type LoadSheddingConfig struct {
+	MaxInflight int `koanf:"max_inflight"`
 }
 
 type AuthConfig struct {
@@ -189,31 +217,39 @@ func defaults() map[string]any {
 		// MCP SSE mid-response; read_timeout would reset a slow
 		// client-streaming/bidi request whose body spans more than the window.
 		// read_header_timeout still bounds the header phase (slow-loris guard).
-		"server.read_timeout":               "0",
-		"server.write_timeout":              "0",
-		"server.idle_timeout":               "60s",
-		"server.read_header_timeout":        "5s",
-		"server.grpc_first_message_timeout": "30s",
-		"server.enable_cors":                false,
-		"server.openapi":                    true,
-		"server.reflection":                 false,
-		"auth.issuer":                       "gortexa",
-		"auth.ttl":                          "1h",
-		"auth.require_iat":                  false,
-		"auth.max_token_age":                "0s",
-		"db.max_conns":                      10,
-		"cache.driver":                      "memory", // in-memory default; "redis" opts in to a distributed cache
-		"cache.addr":                        "localhost:6379",
-		"cache.tls.enabled":                 false,
-		"cache.tls.insecure_skip_verify":    false,
-		"cache.max_entries":                 100000,
-		"mq.driver":                         "nats",
-		"log.level":                         "info",
-		"log.format":                        "json",
-		"observ.service_name":               "gortexa",
-		"observ.service_version":            "dev",
-		"observ.sample_ratio":               1.0,
-		"observ.genai_mask_fields":          []string{"password", "token", "secret", "authorization", "api_key"},
+		"server.read_timeout":                  "0",
+		"server.write_timeout":                 "0",
+		"server.idle_timeout":                  "60s",
+		"server.read_header_timeout":           "5s",
+		"server.grpc_first_message_timeout":    "30s",
+		"server.enable_cors":                   false,
+		"server.openapi":                       true,
+		"server.reflection":                    false,
+		"auth.issuer":                          "gortexa",
+		"auth.ttl":                             "1h",
+		"auth.require_iat":                     false,
+		"auth.max_token_age":                   "0s",
+		"db.max_conns":                         10,
+		"cache.driver":                         "memory", // in-memory default; "redis" opts in to a distributed cache
+		"cache.addr":                           "localhost:6379",
+		"cache.tls.enabled":                    false,
+		"cache.tls.insecure_skip_verify":       false,
+		"cache.max_entries":                    100000,
+		"mq.driver":                            "nats",
+		"log.level":                            "info",
+		"log.format":                           "json",
+		"observ.service_name":                  "gortexa",
+		"observ.service_version":               "dev",
+		"observ.sample_ratio":                  1.0,
+		"observ.genai_mask_fields":             []string{"password", "token", "secret", "authorization", "api_key"},
+		"server.rate_limit.rps":                200.0,
+		"server.rate_limit.burst":              100,
+		"server.rate_limit.ttl":                "10m",
+		"server.rate_limit.max_entries":        0,
+		"server.circuit_breaker.max_failures":  5,
+		"server.circuit_breaker.open_interval": "10s",
+		"server.circuit_breaker.half_open_max": 2,
+		"server.load_shedding.max_inflight":    1024,
 	}
 }
 
@@ -283,6 +319,22 @@ func BuildUnvalidated(opts ...Option) (*Config, error) {
 		return nil, fmt.Errorf("load env: %w", err)
 	}
 
+	// An explicit zero disables a protection. Weak decoding would also turn
+	// false, an empty override or a fractional count into zero.
+	for _, key := range []string{"server.rate_limit.rps", "server.circuit_breaker.max_failures", "server.load_shedding.max_inflight"} {
+		switch v := k.Get(key).(type) {
+		case nil, bool:
+			return nil, fmt.Errorf("config: %s requires a number", key)
+		case string:
+			if strings.TrimSpace(v) == "" {
+				return nil, fmt.Errorf("config: %s requires a number", key)
+			}
+		case float64:
+			if key != "server.rate_limit.rps" {
+				return nil, fmt.Errorf("config: %s requires an integer", key)
+			}
+		}
+	}
 	var c Config
 	var decoded mapstructure.Metadata
 	if err := k.UnmarshalWithConf("", &c, koanf.UnmarshalConf{
@@ -459,6 +511,30 @@ func (c *Config) validate(requireJWT bool) error {
 	}
 	if c.Server.MaxHeaderBytes < 0 {
 		errs = append(errs, "server.max_header_bytes must not be negative")
+	}
+	if math.IsNaN(c.Server.RateLimit.RPS) || math.IsInf(c.Server.RateLimit.RPS, 0) || c.Server.RateLimit.RPS < 0 {
+		errs = append(errs, "server.rate_limit.rps must be a finite non-negative number")
+	}
+	if c.Server.RateLimit.Burst < 0 {
+		errs = append(errs, "server.rate_limit.burst must not be negative")
+	}
+	if c.Server.RateLimit.TTL < 0 {
+		errs = append(errs, "server.rate_limit.ttl must not be negative")
+	}
+	if c.Server.RateLimit.MaxEntries < 0 {
+		errs = append(errs, "server.rate_limit.max_entries must not be negative")
+	}
+	if c.Server.CircuitBreaker.MaxFailures < 0 {
+		errs = append(errs, "server.circuit_breaker.max_failures must not be negative")
+	}
+	if c.Server.CircuitBreaker.OpenInterval < 0 {
+		errs = append(errs, "server.circuit_breaker.open_interval must not be negative")
+	}
+	if c.Server.CircuitBreaker.HalfOpenMax < 0 {
+		errs = append(errs, "server.circuit_breaker.half_open_max must not be negative")
+	}
+	if c.Server.LoadShedding.MaxInflight < 0 {
+		errs = append(errs, "server.load_shedding.max_inflight must not be negative")
 	}
 	switch {
 	case c.Auth.JWKSURL != "":

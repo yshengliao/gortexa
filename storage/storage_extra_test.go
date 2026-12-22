@@ -147,8 +147,13 @@ func TestDBTracerQueryEndBranches(t *testing.T) {
 		if spans[0].Status().Code.String() != "Error" {
 			t.Errorf("status = %v, want Error", spans[0].Status().Code)
 		}
-		if len(spans[0].Events()) == 0 {
-			t.Error("expected a recorded error event on the span")
+		if len(spans[0].Events()) != 0 || spans[0].Status().Description != "database query failed" {
+			t.Error("driver error exported to telemetry")
+		}
+		for _, attr := range spans[0].Attributes() {
+			if attr.Key == "db.statement" {
+				t.Fatal("SQL recorded without explicit opt-in")
+			}
 		}
 	})
 

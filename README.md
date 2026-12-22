@@ -339,7 +339,33 @@ To share a deadline, set `server.shutdown_total_timeout` (for example,
 `35s`). Keep the delay and drain short enough to leave time for telemetry.
 All hooks share the remaining context and must honour cancellation.
 
+### Pools, health checks and HTTP errors
+
+Pass `kernel.WithResource(func(ctx context.Context) error { return db.Close() })`
+for each `*sql.DB` in acquisition order. Register each probe separately, e.g.
+`app.Health().Register("reader", health.Ping(reader.PingContext))`.
+On successful construction the app owns the closers. If construction fails,
+close the pools yourself. Shutdown drains requests, closes resources in reverse
+order, then runs ordinary hooks in registration order. All callbacks share
+the hook deadline. A blocking Close without context support can overrun it.
+
+DB spans omit SQL and driver errors by default. Only enable
+`storage.NewDBTracer(tp).WithStatement()` for audited parameterised queries.
+
+Use `httpcompat.NewServeMuxWithErrorEnvelope(reg, format)` for gateway errors
+or `httpcompat.WriteError(w, r, reg, err, format)` for plain HTTP. The formatter
+takes an `apperr.ErrorBody` and returns a JSON value. The registry controls
+the HTTP status and safe message. Streaming errors retain their gRPC mapping.
+
 ### Rate limiting behind a reverse proxy
+
+The sample server reads `server.rate_limit` (200 RPS, burst 100, 10m TTL),
+`server.circuit_breaker` (5 failures, 10s open, 2 half-open probes) and
+`server.load_shedding` (1024 in flight). Setting `rps`, `max_failures` or
+`max_inflight` to zero disables that protection and logs a startup warning.
+These settings apply to the sample interceptor chain. Plain HTTP handlers
+must enforce their own limits.
+
 
 By default, all clients behind the same proxy share its rate-limit bucket.
 To separate clients on gRPC, HTTP/JSON and MCP, set `server.trusted_proxies`

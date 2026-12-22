@@ -38,7 +38,7 @@ func TestBuildPoolConfigBadDSN(t *testing.T) {
 func TestDBTracerEmitsSpan(t *testing.T) {
 	sr := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
-	tr := storage.NewDBTracer(tp)
+	tr := storage.NewDBTracer(tp).WithStatement().WithServerAddress("db.example")
 
 	ctx := tr.TraceQueryStart(context.Background(), nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
 	tr.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{})

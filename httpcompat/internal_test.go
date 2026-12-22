@@ -164,7 +164,7 @@ func (failMarshaler) NewEncoder(io.Writer) runtime.Encoder { return nil }
 func (failMarshaler) ContentType(any) string               { return "application/json" }
 
 func TestErrorHandlerMarshalFailureFallsBackTo500(t *testing.T) {
-	h := errorHandler(apperr.Default)
+	h := errorHandler(apperr.Default, nil)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)
 	h(req.Context(), nil, failMarshaler{}, rec, req, apperr.New(apperr.CatNotFound, "nope"))
@@ -347,7 +347,7 @@ func TestRoutingErrorHandler(t *testing.T) {
 	// A 405 routing status writes a 405 JSON body naming method_not_allowed,
 	// instead of the gateway default (which reports Unimplemented / 501).
 	t.Run("405 writes method_not_allowed body", func(t *testing.T) {
-		h := routingErrorHandler(apperr.Default)
+		h := routingErrorHandler(nil)
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPut, "/x", nil)
 		h(req.Context(), NewServeMux(apperr.Default), jsonMarshaler(), rec, req, http.StatusMethodNotAllowed)
@@ -358,7 +358,7 @@ func TestRoutingErrorHandler(t *testing.T) {
 		if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 			t.Fatalf("content-type = %q, want application/json", ct)
 		}
-		if body := rec.Body.String(); !contains(body, `"code":"method_not_allowed"`) {
+		if body := rec.Body.String(); body != `{"code":"method_not_allowed","message":"method not allowed"}` {
 			t.Fatalf("body = %s", body)
 		}
 	})
@@ -366,7 +366,7 @@ func TestRoutingErrorHandler(t *testing.T) {
 	// A non-405 routing status delegates to the gateway default handler, which
 	// maps StatusNotFound to a not-found body — never the 405 branch.
 	t.Run("non-405 delegates to default", func(t *testing.T) {
-		h := routingErrorHandler(apperr.Default)
+		h := routingErrorHandler(nil)
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/missing", nil)
 		h(req.Context(), NewServeMux(apperr.Default), jsonMarshaler(), rec, req, http.StatusNotFound)
@@ -381,7 +381,7 @@ func TestRoutingErrorHandler(t *testing.T) {
 }
 
 func TestErrorHandlerWritesMappedBody(t *testing.T) {
-	h := errorHandler(apperr.Default)
+	h := errorHandler(apperr.Default, nil)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)
 	req.Header.Set("X-Request-Id", "rid-1")
@@ -401,7 +401,7 @@ func TestErrorHandlerWritesMappedBody(t *testing.T) {
 // forwards via outgoingHeaderMatcher — in both the response header and the body.
 // Without the recovery the client has nothing to correlate the failure on.
 func TestErrorHandlerRecoversMintedRequestID(t *testing.T) {
-	h := errorHandler(apperr.Default)
+	h := errorHandler(apperr.Default, nil)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/x", nil) // no inbound X-Request-Id
 	ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{

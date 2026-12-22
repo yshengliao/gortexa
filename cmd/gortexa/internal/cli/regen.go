@@ -27,8 +27,8 @@ func newRegenCmd() *cobra.Command {
 }
 
 // regen runs the deterministic proto pipeline — buf lint → breaking → generate —
-// mirroring the proto-regen skill. The breaking gate is checked against the local
-// default branch when it exists, and skipped when --allow-breaking is set.
+// checking the local main branch when present unless --allow-breaking is set.
+// make gen also considers BUF_AGAINST and origin/main before local main.
 func regen(root string, allowBreaking bool) error {
 	if _, err := exec.LookPath("buf"); err != nil {
 		return fmt.Errorf("buf not found in PATH — run `gortexa tools install` (or `make bootstrap`) first")

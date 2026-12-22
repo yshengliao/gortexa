@@ -13,6 +13,8 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,8 +83,10 @@ func TestAuthSkip(t *testing.T) {
 func TestLoadSheddingConfig_ReflectionExemptWhenAuthExempt(t *testing.T) {
 	const maxInflight = 4
 
-	lsCfg := loadSheddingConfig(true)
-	lsCfg.MaxInflight = maxInflight
+	lsCfg := loadSheddingConfig(config.ServerConfig{
+		Reflection:   true,
+		LoadShedding: config.LoadSheddingConfig{MaxInflight: maxInflight},
+	})
 
 	// started fires once per idle reflection stream, only after that stream
 	// has actually been admitted past the load-shedding interceptor — so the
@@ -203,9 +207,13 @@ func TestLoadSheddingSkipMatchesAuthSkip(t *testing.T) {
 		"/resource.v1.ResourceService/ListResources",
 	}
 	for _, reflection := range []bool{false, true} {
-		ls := loadSheddingConfig(reflection)
-		if ls.MaxInflight <= 0 {
-			t.Fatalf("MaxInflight = %d, want a positive budget", ls.MaxInflight)
+		cfg := config.MustBuild(config.WithEnviron(func() []string {
+			return []string{"GORTEXA_AUTH__JWT_SECRET=0123456789abcdef0123456789abcdef"}
+		}))
+		cfg.Server.Reflection = reflection
+		ls := loadSheddingConfig(cfg.Server)
+		if ls.MaxInflight != 1024 {
+			t.Fatalf("default MaxInflight = %d, want 1024", ls.MaxInflight)
 		}
 		skip := authSkip(reflection)
 		for _, m := range methods {
@@ -498,5 +506,332 @@ func TestNewVerifierIATConfig(t *testing.T) {
 	}
 	if _, err := vAge.Verify(signedECNoIAT); !errors.Is(err, auth.ErrMissingIssuedAt) {
 		t.Fatalf("JWKS MaxTokenAge without iat err = %v, want ErrMissingIssuedAt", err)
+	}
+}
+
+func freeTCPAddr(t *testing.T) string {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("allocate ephemeral port: %v", err)
+	}
+	addr := lis.Addr().String()
+	_ = lis.Close()
+	return addr
+}
+
+// TestRunWithConfigWiring exercises runWithConfig end-to-end: telemetry setup,
+// interceptor wiring (auth + custom rate-limit burst), CORS + OpenAPI wrapping,
+// MCP origin allowlist (SetAllowedOrigins), HTTP/JSON gateway, and graceful
+// shutdown on context cancellation.
+func TestRunWithConfigWiring(t *testing.T) {
+	prevLogger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+	t.Chdir(filepath.Join("..", ".."))
+
+	addr := freeTCPAddr(t)
+	secret := "0123456789abcdef0123456789abcdef"
+	cfg := &config.Config{
+		Server: config.ServerConfig{
+			Addr:                    addr,
+			ShutdownTimeout:         2 * time.Second,
+			IdleTimeout:             10 * time.Second,
+			ReadHeaderTimeout:       2 * time.Second,
+			GRPCFirstMessageTimeout: 5 * time.Second,
+			EnableCORS:              true,
+			CORSOrigins:             []string{"https://allowed.example"},
+			OpenAPI:                 true,
+			RateLimit: config.RateLimitConfig{
+				RPS:        0.001, // tiny refill so burst=1 exhausts deterministically
+				Burst:      1,
+				TTL:        time.Minute,
+				MaxEntries: 100,
+			},
+			CircuitBreaker: config.CircuitBreakerConfig{
+				MaxFailures:  3,
+				OpenInterval: 5 * time.Second,
+				HalfOpenMax:  1,
+			},
+			LoadShedding: config.LoadSheddingConfig{
+				MaxInflight: 64,
+			},
+		},
+		Auth: config.AuthConfig{
+			JWTSecret: config.Secret(secret),
+			Issuer:    "gortexa",
+			TTL:       time.Hour,
+		},
+		Log: config.LogConfig{
+			Level:  "error",
+			Format: "json",
+		},
+		Observ: config.ObservConfig{
+			ServiceName:    "gortexa-test",
+			ServiceVersion: "test",
+			SampleRatio:    1.0,
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runWithConfig(ctx, cfg)
+	}()
+	stopped := false
+	t.Cleanup(func() {
+		cancel()
+		if !stopped {
+			select {
+			case runErr := <-errCh:
+				if runErr != nil {
+					t.Errorf("server cleanup: %v", runErr)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("runWithConfig did not exit during cleanup")
+			}
+		}
+	})
+
+	baseURL := "http://" + addr
+	hc := &http.Client{Timeout: 2 * time.Second}
+
+	// Wait until /readyz responds 200, surfacing any early server startup failure immediately.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		select {
+		case runErr := <-errCh:
+			stopped = true
+			t.Fatalf("runWithConfig exited before becoming ready: %v", runErr)
+		default:
+		}
+		resp, err := hc.Get(baseURL + "/readyz")
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("server never became ready on /readyz")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// 1. /healthz and /openapi.json with CORS header.
+	hz, err := hc.Get(baseURL + "/healthz")
+	if err != nil {
+		t.Fatalf("GET /healthz: %v", err)
+	}
+	_ = hz.Body.Close()
+	if hz.StatusCode != http.StatusOK {
+		t.Fatalf("GET /healthz status = %d, want 200", hz.StatusCode)
+	}
+
+	reqOpenAPI, _ := http.NewRequest(http.MethodGet, baseURL+"/openapi.json", nil)
+	reqOpenAPI.Header.Set("Origin", "https://allowed.example")
+	oa, err := hc.Do(reqOpenAPI)
+	if err != nil {
+		t.Fatalf("GET /openapi.json: %v", err)
+	}
+	_ = oa.Body.Close()
+	if oa.Header.Get("Access-Control-Allow-Origin") != "https://allowed.example" {
+		t.Fatalf("CORS ACAO = %q, want https://allowed.example", oa.Header.Get("Access-Control-Allow-Origin"))
+	}
+	if _, statErr := os.Stat(filepath.Join("gen", "openapiv2", "gortexa.swagger.json")); statErr == nil && oa.StatusCode != http.StatusOK {
+		t.Fatalf("GET /openapi.json status = %d, want 200", oa.StatusCode)
+	}
+
+	// 2. MCP Origin allowlist (proves bridge.SetAllowedOrigins is wired).
+	evilMCP, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
+	evilMCP.Header.Set("Content-Type", "application/json")
+	evilMCP.Header.Set("Origin", "https://evil.example")
+	evilResp, err := hc.Do(evilMCP)
+	if err != nil {
+		t.Fatalf("POST /mcp evil origin: %v", err)
+	}
+	_ = evilResp.Body.Close()
+	if evilResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST /mcp disallowed origin status = %d, want 403", evilResp.StatusCode)
+	}
+
+	okMCP, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
+	okMCP.Header.Set("Content-Type", "application/json")
+	okMCP.Header.Set("Origin", "https://allowed.example")
+	okResp, err := hc.Do(okMCP)
+	if err != nil {
+		t.Fatalf("POST /mcp allowed origin: %v", err)
+	}
+	_ = okResp.Body.Close()
+	if okResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /mcp allowed origin status = %d, want 200", okResp.StatusCode)
+	}
+
+	// 3. Gateway auth + custom rate-limit burst=1 wiring.
+	// First peer request is unauthenticated (401) and consumes the 1-token burst.
+	unauthResp, err := hc.Get(baseURL + "/v1/resources")
+	if err != nil {
+		t.Fatalf("GET /v1/resources unauth: %v", err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated GET /v1/resources status = %d, want 401", unauthResp.StatusCode)
+	}
+	// Second immediate peer request must hit the configured rate limit (429).
+	v := auth.MustNewVerifier([]byte(secret), "gortexa")
+	tok, err := v.Sign("tester", nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authReq, _ := http.NewRequest(http.MethodPost, baseURL+"/v1/resources", strings.NewReader(`{"name":"r1"}`))
+	authReq.Header.Set("Content-Type", "application/json")
+	authReq.Header.Set("Authorization", "Bearer "+tok)
+	limitedResp, err := hc.Do(authReq)
+	if err != nil {
+		t.Fatalf("POST /v1/resources rate-limited: %v", err)
+	}
+	_ = limitedResp.Body.Close()
+	if limitedResp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("second immediate request status = %d, want 429 (custom Burst=1 not wired?)", limitedResp.StatusCode)
+	}
+
+	// 4. Graceful shutdown.
+	cancel()
+	select {
+	case runErr := <-errCh:
+		stopped = true
+		if runErr != nil {
+			t.Fatalf("runWithConfig returned error on graceful shutdown: %v", runErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("runWithConfig did not exit on context cancellation")
+	}
+}
+
+// TestRunWithConfigStartupErrors pins fail-loud startup error paths in
+// runWithConfig (invalid log level and unreachable/insecure JWKS URL).
+func TestRunWithConfigStartupErrors(t *testing.T) {
+	prevLogger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	badLog := &config.Config{
+		Log: config.LogConfig{Level: "bogus"},
+	}
+	err := runWithConfig(ctx, badLog)
+	if err == nil || !strings.HasPrefix(err.Error(), "setup logs:") {
+		t.Fatalf("runWithConfig(badLog) err = %v, want 'setup logs:' error", err)
+	}
+
+	badAuth := &config.Config{
+		Server: config.ServerConfig{Addr: "127.0.0.1:0"},
+		Auth:   config.AuthConfig{JWKSURL: "http://issuer.example/jwks", Issuer: "gortexa"},
+		Log:    config.LogConfig{Level: "error", Format: "json"},
+		Observ: config.ObservConfig{ServiceName: "t", ServiceVersion: "dev", SampleRatio: 1},
+	}
+	err = runWithConfig(ctx, badAuth)
+	if err == nil || !strings.HasPrefix(err.Error(), "build auth verifier:") {
+		t.Fatalf("runWithConfig(badAuth) err = %v, want 'build auth verifier:' error", err)
+	}
+}
+
+// TestGovernanceConfigMappingAndDefaults pins 1:1 field mapping across
+// rateLimitConfig, circuitBreakerConfig, and loadSheddingConfig as well as the
+// production defaults from config.MustBuild.
+func TestGovernanceConfigMappingAndDefaults(t *testing.T) {
+	def := config.MustBuild(config.WithEnviron(func() []string {
+		return []string{"GORTEXA_AUTH__JWT_SECRET=0123456789abcdef0123456789abcdef"}
+	}))
+	rlDef := rateLimitConfig(def.Server.RateLimit)
+	if rlDef.RPS != 200 || rlDef.Burst != 100 || rlDef.TTL != 10*time.Minute || rlDef.MaxEntries != 0 {
+		t.Fatalf("default rateLimitConfig = %+v", rlDef)
+	}
+	cbDef := circuitBreakerConfig(def.Server.CircuitBreaker)
+	if cbDef.MaxFailures != 5 || cbDef.OpenInterval != 10*time.Second || cbDef.HalfOpenMax != 2 {
+		t.Fatalf("default circuitBreakerConfig = %+v", cbDef)
+	}
+	lsDef := loadSheddingConfig(def.Server)
+	if lsDef.MaxInflight != 1024 {
+		t.Fatalf("default loadSheddingConfig MaxInflight = %d, want 1024", lsDef.MaxInflight)
+	}
+
+	custom := config.ServerConfig{
+		Reflection: true,
+		RateLimit: config.RateLimitConfig{
+			RPS:        12.5,
+			Burst:      34,
+			TTL:        45 * time.Second,
+			MaxEntries: 678,
+		},
+		CircuitBreaker: config.CircuitBreakerConfig{
+			MaxFailures:  7,
+			OpenInterval: 19 * time.Second,
+			HalfOpenMax:  3,
+		},
+		LoadShedding: config.LoadSheddingConfig{
+			MaxInflight: 91,
+		},
+	}
+	rl := rateLimitConfig(custom.RateLimit)
+	if rl.RPS != 12.5 || rl.Burst != 34 || rl.TTL != 45*time.Second || rl.MaxEntries != 678 {
+		t.Fatalf("custom rateLimitConfig = %+v", rl)
+	}
+	cb := circuitBreakerConfig(custom.CircuitBreaker)
+	if cb.MaxFailures != 7 || cb.OpenInterval != 19*time.Second || cb.HalfOpenMax != 3 {
+		t.Fatalf("custom circuitBreakerConfig = %+v", cb)
+	}
+	ls := loadSheddingConfig(custom)
+	if ls.MaxInflight != 91 || !ls.Skip("/grpc.reflection.v1.ServerReflection/ServerReflectionInfo") {
+		t.Fatalf("custom loadSheddingConfig = %+v", ls)
+	}
+}
+
+// TestDockerfileModReadonly pins that deploy/Dockerfile's build stage sets
+// GOFLAGS=-mod=readonly (matching CI) as its effective module mode and does
+// not override it with -mod=mod or -mod=vendor.
+func TestDockerfileModReadonly(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "Dockerfile"))
+	if err != nil {
+		t.Fatalf("read deploy/Dockerfile: %v", err)
+	}
+	var buildLines []string
+	inBuild := false
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.HasPrefix(strings.ToUpper(trimmed), "FROM ") {
+			if inBuild {
+				break
+			}
+			if strings.Contains(trimmed, " AS build") {
+				inBuild = true
+			}
+			continue
+		}
+		if inBuild {
+			buildLines = append(buildLines, trimmed)
+		}
+	}
+	if !inBuild || len(buildLines) == 0 {
+		t.Fatal("deploy/Dockerfile missing AS build stage")
+	}
+
+	// Join backslash continuations so multi-line ENV/RUN instructions evaluate as one.
+	joined := strings.ReplaceAll(strings.Join(buildLines, "\n"), "\\\n", " ")
+	var lastGOFLAGS string
+	for line := range strings.SplitSeq(joined, "\n") {
+		for tok := range strings.FieldsSeq(line) {
+			if val, ok := strings.CutPrefix(tok, "GOFLAGS="); ok {
+				lastGOFLAGS = val
+			} else if strings.HasPrefix(tok, "-mod=") && tok != "-mod=readonly" {
+				t.Fatalf("deploy/Dockerfile build stage uses disallowed module flag %q", tok)
+			}
+		}
+	}
+	if lastGOFLAGS != "-mod=readonly" {
+		t.Fatalf("deploy/Dockerfile build stage effective GOFLAGS = %q, want -mod=readonly", lastGOFLAGS)
 	}
 }
