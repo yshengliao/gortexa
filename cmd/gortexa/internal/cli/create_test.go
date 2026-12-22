@@ -125,3 +125,23 @@ func TestRewriteModulePath_PreservesAPISubmodule(t *testing.T) {
 		t.Errorf("api submodule import must survive the rewrite\n got: %q\nwant: %q", string(b), want)
 	}
 }
+
+func TestRedisTestModuleFollowsScaffoldMajor(t *testing.T) {
+	for _, tc := range []struct{ module, version string }{{"example.org/app", "v0.0.0"}, {"example.org/app/v2", "v2.0.0"}, {"example.org/app/v10", "v10.0.0"}} {
+		root := t.TempDir()
+		name := filepath.Join(root, "go.mod")
+		content := func(module, version string) string {
+			return "module " + module + "/" + redisTests + "\n\nrequire " + module + " " + version + "\nreplace " + module + " => ../../..\n"
+		}
+		if err := os.WriteFile(name, []byte(content(layoutModule, "v0.0.0")), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := rewriteModulePath(root, layoutModule, tc.module); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(name)
+		if err != nil || string(data) != content(tc.module, tc.version) {
+			t.Fatalf("unexpected Redis test module: %s %v", data, err)
+		}
+	}
+}

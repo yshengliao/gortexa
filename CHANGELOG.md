@@ -49,6 +49,15 @@ The next release targets v0.29.0. The remaining pre-1.0 work is planned on the v
 - Exercise signed replays, provider outages and lost replies with isolated
   command fixtures. Check the PostgreSQL identity before test setup.
 
+### Planned for v0.29.6 (separate candidate)
+
+- Keep miniredis and its Lua dependency in a local Redis test module.
+  Run `make test` for the complete suite. A root-only `go test ./...`
+  no longer includes the Redis emulator tests.
+- Compare public Go APIs against the preceding checkpoint and retain
+  customisation and rollback tests before the proposed pre-1.0 freeze.
+- Run vulnerability checks with the scanner pinned in the tools module.
+
 ### Added
 
 - The development CLI adds `update`, `outdated`, `upgrade`, `migrate`,

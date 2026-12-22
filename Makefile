@@ -1,4 +1,5 @@
 GO ?= go
+REDIS_TESTS := internal/resp/redistest
 GOBIN := $(shell $(GO) env GOPATH)/bin
 
 # Override the container's broken GOPRIVATE/GOPROXY for every recipe shell
@@ -52,9 +53,11 @@ build:
 
 test:
 	$(GO) test -race ./...
+	@if [ -f $(REDIS_TESTS)/go.mod ]; then $(GO) -C $(REDIS_TESTS) test -race ./...; fi
 
 test-integration:
 	$(GO) test -race -tags integration ./...
+	@if [ -f $(REDIS_TESTS)/go.mod ]; then $(GO) -C $(REDIS_TESTS) test -race ./...; fi
 
 .PHONY: test-monitoring
 test-monitoring:
@@ -62,6 +65,7 @@ test-monitoring:
 
 cover:
 	$(GO) test -coverprofile=coverage.out -covermode=atomic ./...
+	@if [ -f $(REDIS_TESTS)/go.mod ]; then $(GO) -C $(REDIS_TESTS) test -covermode=atomic -coverpkg=../../../cache,../../resp -coverprofile="$(CURDIR)/coverage.redis.out" ./... && sed '1d' coverage.redis.out >> coverage.out; fi
 	@grep -vE '/gen/|/cmd/' coverage.out > coverage.filtered.out || true
 	$(GO) tool cover -func=coverage.filtered.out | tail -1
 
@@ -75,19 +79,25 @@ bench:
 
 lint:
 	golangci-lint run ./...
+	@if [ -f $(REDIS_TESTS)/go.mod ]; then cd $(REDIS_TESTS) && golangci-lint run ./...; fi
 
 vet:
 	$(GO) vet ./...
+	@if [ -f $(REDIS_TESTS)/go.mod ]; then $(GO) -C $(REDIS_TESTS) vet ./...; fi
 
+# Build the pinned scanner with the project's Go version, independent of PATH.
+VULN := $(GO) -C tools tool govulncheck
 vuln:
-	govulncheck ./...
-	govulncheck -tags integration ./...
-	@if [ -d api ]; then (cd api && govulncheck ./...); fi
+	$(VULN) -C "$(CURDIR)" ./...
+	$(VULN) -C "$(CURDIR)" -tags integration -test ./...
+	@if [ -f $(REDIS_TESTS)/go.mod ]; then $(VULN) -C "$(CURDIR)/$(REDIS_TESTS)" -test ./...; fi
+	@if [ -d api ]; then $(VULN) -C "$(CURDIR)/api" ./...; fi
 	# tools/ has no packages of its own: scan the pinned tool binaries' import graphs.
-	cd tools && govulncheck tool
+	$(VULN) tool
 
 tidy:
 	$(GO) mod tidy
+	@if [ -f $(REDIS_TESTS)/go.mod ]; then $(GO) -C $(REDIS_TESTS) mod tidy; fi
 
 skills:
 	bash install-skills.sh

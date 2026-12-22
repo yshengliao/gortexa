@@ -703,6 +703,32 @@ dedicated loopback fixture with a narrowly scoped database pattern, role
 and major version. Identity checks cannot distinguish two identical local
 clusters, so keep production credentials and forwarded ports out of tests.
 
+### Proposed API freeze at v0.29.6
+
+Treat the public root-module Go API, command names, configuration keys,
+error envelopes and signed request format as stable from this checkpoint
+until 1.0. Keep additions opt-in. A security fix that changes behaviour
+needs a migration note, a regression test and a rollback procedure.
+Compare exported Go APIs with the preceding version using
+`bash .github/scripts/acceptance-api.sh <previous-tag>`. This checks type
+compatibility only. Rehearse application upgrades and rollback separately.
+The independently tagged `api/` module keeps its own release process.
+
+For a module consumer, save the original module files and binary first.
+Run `gortexa upgrade --dry-run --to <published-tag>`, review the diff, then
+upgrade in a clean checkout and run the service tests. Restore the previous
+module files and binary to roll back. For copied layouts, use a separate
+migration output directory. Review any framework forks by hand and keep
+the original tree until custom code and generated APIs have passed.
+Reverting a binary does not reverse schema changes or external effects.
+Keep migrations backward compatible and drain new workers before rollback.
+
+The Redis emulator suite now lives in `internal/resp/redistest`, with a
+local replacement pointing to the checkout. The root module has no
+replacement. Use `make test` or `gortexa check` to run both suites. A bare
+`go test ./...` stops at nested module boundaries. Use `make vuln` for
+the pinned scanner, including the test module, API and tool dependencies.
+
 ### Release acceptance
 
 Each v0.29.x tag is a separate checkpoint. Keep the previous release available
@@ -722,8 +748,8 @@ stops the comparison. The workflow never publishes tags.
 A separate job builds minimal kernel, observability and HTTP middleware
 consumers. It reports module counts, compiled package counts and stripped
 binary sizes for both revisions. It fails if miniredis, NATS or the framework
-MCP package enters one of these runtime dependency trees. A module may still
-appear in the module graph through a test dependency. These synthetic binaries
+MCP package enters one of these runtime dependency trees. Starting with the v0.29.6 candidate,
+miniredis must also be absent from all three consumer module graphs. These synthetic binaries
 keep one exported function reachable and measure dependency cost only.
 
 ## Performance
