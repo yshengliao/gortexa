@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/yshengliao/gortexa/apperr"
 )
 
 var ErrStaleLease = errors.New("lease expired or ownership changed")
@@ -44,10 +48,32 @@ func NewLeaseStore(pool *pgxpool.Pool, table pgx.Identifier, ttl time.Duration) 
 	return &LeaseStore{pool: pool, table: table.Sanitize(), micros: ttl.Microseconds()}, nil
 }
 
+// A transient database failure is not permission to retry an external call.
+// Preserve the driver error for RetryTx and the caller's cancellation status.
+func leaseError(op string, err error) error {
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if _, ok := errors.AsType[*apperr.Error](err); ok {
+		return err
+	}
+	cat := apperr.CatInternal
+	if e, ok := errors.AsType[*pgconn.PgError](err); ok {
+		if strings.HasPrefix(e.Code, "08") || strings.HasPrefix(e.Code, "53") ||
+			e.Code == "57P01" || e.Code == "57P02" || e.Code == "57P03" ||
+			e.Code == "40001" || e.Code == "40P01" {
+			cat = apperr.CatUnavailable
+		}
+	} else if _, ok := errors.AsType[net.Error](err); ok || pgconn.SafeToRetry(err) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		cat = apperr.CatUnavailable
+	}
+	return apperr.Wrap(cat, op, err)
+}
+
 func readLease(row pgx.Row) (Lease, error) {
 	var l Lease
 	if err := row.Scan(&l.ID, &l.Version, &l.Until); err != nil {
-		return Lease{}, fmt.Errorf("read claim: %w", err)
+		return Lease{}, leaseError("read claim", err)
 	}
 	return l, nil
 }
@@ -115,7 +141,7 @@ func (s *LeaseStore) Finalize(ctx context.Context, tx pgx.Tx, l Lease, status st
 	}
 	tag, err := tx.Exec(ctx, s.owned()+"status=$3,lease_until=NULL"+ownershipGuard, l.ID, l.Version, status)
 	if err != nil {
-		return fmt.Errorf("finalize claim: %w", err)
+		return leaseError("finalize claim", err)
 	}
 	if tag.RowsAffected() != 1 {
 		return ErrStaleLease
@@ -140,7 +166,7 @@ func RetryTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) err
 		}
 		var pgerr *pgconn.PgError
 		if attempt >= 2 || !errors.As(err, &pgerr) || (pgerr.Code != "40P01" && pgerr.Code != "40001") {
-			return fmt.Errorf("transaction: %w", err)
+			return leaseError("transaction", err)
 		}
 		select {
 		case <-ctx.Done():
