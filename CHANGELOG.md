@@ -11,6 +11,15 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.29.4] - 2026-12-22
+
+### Added
+
+- Add opt-in per-instance HTTP counters and latency histograms, pool, worker
+  and outbox gauges, and fixed-field audit events for signed operations.
+- Configure both OTLP gRPC signals together. Check the trace in an isolated
+  Jaeger instance and validate Prometheus exposition with promtool.
+
 ## [0.29.3] - 2026-12-22
 
 ### Added
@@ -486,7 +495,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.3...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.4...HEAD
+[0.29.4]: https://github.com/yshengliao/gortexa/compare/v0.29.3...v0.29.4
 [0.29.3]: https://github.com/yshengliao/gortexa/compare/v0.29.2...v0.29.3
 [0.29.2]: https://github.com/yshengliao/gortexa/compare/v0.29.1...v0.29.2
 [0.29.1]: https://github.com/yshengliao/gortexa/compare/v0.29.0...v0.29.1

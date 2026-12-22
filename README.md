@@ -209,7 +209,7 @@ new CLI in a separate directory and check its version before migration.
 
 ```sh
 cli_dir=$(mktemp -d)
-GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.3
+GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.4
 export PATH="$cli_dir:$PATH"
 gortexa version
 ```
@@ -218,7 +218,7 @@ gortexa version
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.29.3` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa upgrade --dry-run --to v0.29.4` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
 | `gortexa migrate --dry-run` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
 | `gortexa check` | Check tidy diffs, vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
@@ -231,14 +231,14 @@ files outside the module if you do not use version control. The two files are
 published separately. If an upgrade is interrupted, restore both from the
 same revision before retrying. Rebuild and test with your deployment tags.
 
-For a new service, `gortexa create shop --framework-version v0.29.3` opts into
+For a new service, `gortexa create shop --framework-version v0.29.4` opts into
 the published module. Plain `create` keeps the embedded framework. For an
 existing scaffold, use a clean Git checkout and the full ID of a trusted,
 unmodified scaffold commit. Keep the original checkout for rollback.
 
 ```sh
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.3 --dry-run
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.3 --out ../shop-next
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.4 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.4 --out ../shop-next
 (cd ../shop-next && gortexa check)
 ```
 
@@ -650,6 +650,37 @@ supply `config.DigestCredentials` with an independent random key of at least
 32 bytes held by every compared instance. Keep keys and values out of logs.
 Store the previous settings separately for rollback. A fingerprint cannot
 restore a configuration or prove an instance is authorised.
+
+### Observability in v0.29.4
+
+Create one `sli.New(sli.Config{Routes: []string{"GET /items/{id}"}})`
+per server, check its error and wrap the ServeMux directly with
+`registry.Middleware(mux)`. Put middleware that copies requests outside
+this wrapper. Mount the registry on a private scrape route. Up to 128
+trusted patterns and 128 pre-registered workers are accepted. Other routes
+share `unmatched` and unknown methods share `OTHER`. Only observed
+combinations of method, pattern and status class produce samples.
+
+Use `pghealth.PoolStats(pool)` for `Pool`, a registered `*health.Workers`
+for `Workers` and a concurrent, in-memory snapshot of pending and parked
+counts for `Outbox`. Scrapes must never wait on the database. Worker lag is
+the time beyond its heartbeat budget. Before the first success, only the
+health gauge is available.
+
+Use `audit.Record(ctx, logger, audit.Event{Action: "case.close", TargetID: id,
+Outcome: audit.Succeeded})` after authentication. Only denials can be
+anonymous. Actor and tenant come from the signature context. Supply a
+dedicated info-level logger with no inherited attributes, stable action
+names and non-sensitive IDs. Neither request bodies nor headers are inputs.
+
+Use `cfg.Observ.WithOTLP("https://collector:4317", "", "")` or
+`cfg.Observ.WithOTLP("", "collector", "4317")` and assign the returned
+settings after checking the error. Both trace and metric endpoints change
+together. A path, missing port or conflicting TLS policy fails explicitly.
+Use cleartext only for local development with explicit `OTLPInsecure`.
+The Collector receives both signals on gRPC port 4317 and sends traces to
+Jaeger over OTLP and metrics to its Prometheus exporter. Run
+`make test-monitoring` to check a real trace ID and both RPC statuses.
 
 ### Release acceptance
 

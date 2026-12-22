@@ -101,6 +101,14 @@ jobs:
           echo "### Consumer footprints at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           bash .github/scripts/acceptance-modules.sh "$BASELINE" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Measure optional HTTP metrics on the same mux
+        run: |
+          echo "### HTTP metrics overhead at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          go test -run '^$' -bench '^BenchmarkSLI$' -cpu 2 -count 8 -benchmem ./observability/sli > "$RUNNER_TEMP/sli.txt"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          go -C tools tool benchstat "$RUNNER_TEMP/sli.txt" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
   benchmarks:
     if: github.event_name != 'pull_request'
     needs: checkpoint
