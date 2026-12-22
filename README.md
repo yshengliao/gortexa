@@ -639,6 +639,37 @@ supply `config.DigestCredentials` with an independent random key of at least
 Store the previous settings separately for rollback. A fingerprint cannot
 restore a configuration or prove an instance is authorised.
 
+### Observability in the v0.29.4 working tree
+
+Create one `sli.New(sli.Config{Routes: []string{"GET /items/{id}"}})`
+per server, check its error and wrap the ServeMux directly with
+`registry.Middleware(mux)`. Put middleware that copies requests outside
+this wrapper. Mount the registry on a private scrape route. Up to 128
+trusted patterns and 128 pre-registered workers are accepted. Other routes
+share `unmatched` and unknown methods share `OTHER`. Only observed
+combinations of method, pattern and status class produce samples.
+
+Use `pghealth.PoolStats(pool)` for `Pool`, a registered `*health.Workers`
+for `Workers` and a concurrent, in-memory snapshot of pending and parked
+counts for `Outbox`. Scrapes must never wait on the database. Worker lag is
+the time beyond its heartbeat budget. Before the first success, only the
+health gauge is available.
+
+Use `audit.Record(ctx, logger, audit.Event{Action: "case.close", TargetID: id,
+Outcome: audit.Succeeded})` after authentication. Only denials can be
+anonymous. Actor and tenant come from the signature context. Supply a
+dedicated info-level logger with no inherited attributes, stable action
+names and non-sensitive IDs. Neither request bodies nor headers are inputs.
+
+Use `cfg.Observ.WithOTLP("https://collector:4317", "", "")` or
+`cfg.Observ.WithOTLP("", "collector", "4317")` and assign the returned
+settings after checking the error. Both trace and metric endpoints change
+together. A path, missing port or conflicting TLS policy fails explicitly.
+Use cleartext only for local development with explicit `OTLPInsecure`.
+The Collector receives both signals on gRPC port 4317 and sends traces to
+Jaeger over OTLP and metrics to its Prometheus exporter. Run
+`make test-monitoring` to check a real trace ID and both RPC statuses.
+
 ### Release acceptance
 
 Each v0.29.x tag is a separate checkpoint. Keep the previous release available

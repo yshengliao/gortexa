@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/netip"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -33,9 +34,24 @@ func TestCollectorRPCMetrics(t *testing.T) {
 	defer cancel()
 	previous := otel.GetMeterProvider()
 	defer otel.SetMeterProvider(previous)
-	shutdown, err := observability.SetupMetrics(ctx, config.ObservConfig{
-		ServiceName: "monitoring-test", MetricsOTLP: endpoint, OTLPInsecure: true,
-	})
+	previousTracer, previousPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+	defer otel.SetTracerProvider(previousTracer)
+	defer otel.SetTextMapPropagator(previousPropagator)
+	cfg, err := (config.ObservConfig{ServiceName: "monitoring-test", SampleRatio: 1, OTLPInsecure: true}).WithOTLP("", addr.Addr().String(), strconv.Itoa(int(addr.Port())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopTrace, err := observability.SetupTracing(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, span := otel.Tracer("acceptance").Start(ctx, "gortexa.acceptance")
+	t.Logf("acceptance-trace=%s", span.SpanContext().TraceID().String())
+	span.End()
+	if err := stopTrace(ctx); err != nil {
+		t.Fatal(err)
+	}
+	shutdown, err := observability.SetupMetrics(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,7 @@ var runtimeDirs = []string{"apperr", "auth", "cache", "client", "config", "healt
 // Rewrite only package paths shipped by the framework. Matching all
 // descendants would redirect application-defined imports to the upstream module.
 var runtimeSubpackages = []string{
-	"config/envload",
+	"config/envload", "observability/sli", "observability/audit",
 	"httpmw/signature", "httpmw/idempotency", "httpmw/idempotency/pgstore",
 	"storage/pghealth", "storage/pglock",
 }

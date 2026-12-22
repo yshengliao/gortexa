@@ -35,6 +35,13 @@ The next release targets v0.29.0. The remaining pre-1.0 work is planned on the v
   value-free source reports. Effective configuration fingerprints exclude
   credentials unless a comparison key is explicitly supplied.
 
+### Planned for v0.29.4 (separate candidate)
+
+- Add opt-in per-instance HTTP counters and latency histograms, pool, worker
+  and outbox gauges, and fixed-field audit events for signed operations.
+- Configure both OTLP gRPC signals together. Check the trace in an isolated
+  Jaeger instance and validate Prometheus exposition with promtool.
+
 ### Added
 
 - The development CLI adds `update`, `outdated`, `upgrade`, `migrate`,

@@ -50,3 +50,12 @@ func Readiness(pool *pgxpool.Pool, opts Options) (health.Check, error) {
 		return health.Healthy
 	}, nil
 }
+
+// PoolStats returns a local gauge source for sli.Config.Pool.
+// It never acquires a connection, even when the pool is exhausted.
+func PoolStats(pool *pgxpool.Pool) func() (int32, int32) {
+	return func() (int32, int32) {
+		s := pool.Stat()
+		return s.AcquiredConns(), s.MaxConns()
+	}
+}

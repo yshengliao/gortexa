@@ -4,6 +4,7 @@ package storage_test
 
 import (
 	"context"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/yshengliao/gortexa/health"
+	"github.com/yshengliao/gortexa/observability/sli"
 	"github.com/yshengliao/gortexa/storage/pghealth"
 )
 
@@ -38,6 +40,19 @@ func TestPoolReadiness(t *testing.T) {
 				}
 				return conn
 			}
+			registry, err := sli.New(sli.Config{Pool: pghealth.PoolStats(pool)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkGauge := func(want string) {
+				t.Helper()
+				w := httptest.NewRecorder()
+				registry.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+				if !strings.Contains(w.Body.String(), "gortexa_pool_acquired_connections "+want+"\n") {
+					t.Fatal(w.Body.String())
+				}
+			}
+			checkGauge("0")
 			held := []*pgxpool.Conn{}
 			defer func() {
 				for _, conn := range held {
@@ -51,6 +66,7 @@ func TestPoolReadiness(t *testing.T) {
 				t.Fatal(got)
 			}
 			held = append(held, hold())
+			checkGauge("4")
 			timeout, stop := context.WithTimeout(ctx, 50*time.Millisecond)
 			defer stop()
 			if got := probe(timeout); got != health.Unhealthy || timeout.Err() == nil {
@@ -60,6 +76,7 @@ func TestPoolReadiness(t *testing.T) {
 				conn.Release()
 			}
 			held = nil
+			checkGauge("0")
 			if got := probe(ctx); got != health.Healthy || pool.Stat().AcquiredConns() != 0 {
 				t.Fatal("probe leaked connection", got)
 			}
