@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc/codes"
 
 	"github.com/yshengliao/gortexa/apperr"
@@ -59,5 +60,23 @@ func TestLeaseDatabaseErrors(t *testing.T) {
 		if st, _ := apperr.ToHTTP(err); st != want {
 			t.Fatal("category lost", st)
 		}
+	}
+}
+
+func TestRetryTxBeginFailure(t *testing.T) {
+	cfg, err := pgxpool.ParseConfig("postgres://postgres@127.0.0.1/gortexa?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause := &pgconn.PgError{Code: "08006", Message: "private detail"}
+	cfg.BeforeConnect = func(context.Context, *pgx.ConnConfig) error { return cause }
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	err = RetryTx(t.Context(), pool, func(pgx.Tx) error { t.Fatal("callback ran after failed BEGIN"); return nil })
+	if st, body := apperr.ToHTTP(err); st != 503 || body.Message != "unavailable" || !errors.Is(err, cause) {
+		t.Fatal(st, body)
 	}
 }

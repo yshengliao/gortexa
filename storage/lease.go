@@ -166,7 +166,7 @@ func RetryTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) err
 		}
 		var pgerr *pgconn.PgError
 		if attempt >= 2 || !errors.As(err, &pgerr) || (pgerr.Code != "40P01" && pgerr.Code != "40001") {
-			return fmt.Errorf("transaction: %w", err)
+			return leaseError("transaction", err)
 		}
 		select {
 		case <-ctx.Done():
