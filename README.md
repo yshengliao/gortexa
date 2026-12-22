@@ -209,7 +209,7 @@ new CLI in a separate directory and check its version before migration.
 
 ```sh
 cli_dir=$(mktemp -d)
-GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.6
+GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.7
 export PATH="$cli_dir:$PATH"
 gortexa version
 ```
@@ -218,12 +218,20 @@ gortexa version
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.29.6` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa upgrade --dry-run --to v0.29.7` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
 | `gortexa migrate --dry-run` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
-| `gortexa check` | Check tidy diffs, vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
+| `gortexa check` | Check tidy diffs, build from the module root, run vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
 | `gortexa audit --scan symbol` | Run govulncheck on the selected project. Package and module scans have broader scope than reachable calls. |
 | `gortexa bench --scenario http --out before.txt` | Save raw timings. Compare a subsequent run with `--compare before.txt --ci --report markdown`. |
+
+From v0.29.7, `gortexa check` builds all packages in the selected module
+even when invoked from `cmd/demo`. Run it separately for independent modules.
+If the module has a `vendor/` directory, the build, vet and race tests use
+`-mod=vendor`. A successful `-mod=readonly` build ignores that directory.
+`upgrade` leaves vendored projects to their maintainers. Preserve any local
+vendor changes before regenerating dependencies in a clean checkout.
+Review the diff and run the project's normal build and tests.
 
 Run `upgrade` in the consumer module. Commit or preserve local edits to
 `go.mod` and `go.sum` first, including in a monorepo. Keep a copy of both
@@ -231,14 +239,14 @@ files outside the module if you do not use version control. The two files are
 published separately. If an upgrade is interrupted, restore both from the
 same revision before retrying. Rebuild and test with your deployment tags.
 
-For a new service, `gortexa create shop --framework-version v0.29.6` opts into
+For a new service, `gortexa create shop --framework-version v0.29.7` opts into
 the published module. Plain `create` keeps the embedded framework. For an
 existing scaffold, use a clean Git checkout and the full ID of a trusted,
 unmodified scaffold commit. Keep the original checkout for rollback.
 
 ```sh
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.6 --dry-run
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.6 --out ../shop-next
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.7 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.7 --out ../shop-next
 (cd ../shop-next && gortexa check)
 ```
 
