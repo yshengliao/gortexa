@@ -73,15 +73,17 @@ jobs:
       # different default) skips the fetch and the Makefile gate falls back.
       # On a push, origin/main already is the pushed commit, so the gate
       # compares against the pre-push commit instead (none on a new branch).
+      # Keep the full checkout intact. A depth-one fetch of main can make
+      # the tag itself shallow and hide its predecessor from acceptance-base.
       - name: Fetch the buf breaking base
         env:
           BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: |
           if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
-            && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            && git fetch --no-tags origin "$BEFORE"; then
             echo "BUF_AGAINST=.git#ref=$BEFORE" >> "$GITHUB_ENV"
           else
-            git fetch --no-tags --depth=1 origin main || echo "no origin/main — buf breaking gate will be skipped"
+            git fetch --no-tags origin main || echo "no origin/main — buf breaking gate will be skipped"
           fi
 
       - name: Generate (buf lint + generate)
@@ -116,7 +118,7 @@ jobs:
         run: |
           if [ -d api ]; then
             v="$(go list -m -f '{{.Version}}' github.com/yshengliao/gortexa/api)"
-            git fetch --no-tags --depth=1 origin "refs/tags/api/$v"
+            git fetch --no-tags origin "refs/tags/api/$v"
             if ! git diff --exit-code --stat FETCH_HEAD HEAD -- api proto/gortexa/ai; then
               echo "api/ differs from api/$v, which go.mod requires: tag the api module and bump the require" >&2
               exit 1
@@ -179,7 +181,7 @@ jobs:
             echo "::warning::incompatible API changes since $tag; list them under Breaking in CHANGELOG.md"
             exit 0
           fi
-          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          git fetch --no-tags origin "$BASE_REF"
           git worktree add --detach "$RUNNER_TEMP/base" FETCH_HEAD
           (cd "$RUNNER_TEMP/base" && gorelease -base="$tag") > "$RUNNER_TEMP/base.txt" || true
           git worktree remove --force "$RUNNER_TEMP/base"
