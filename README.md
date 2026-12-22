@@ -209,7 +209,7 @@ new CLI in a separate directory and check its version before migration.
 
 ```sh
 cli_dir=$(mktemp -d)
-GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.2
+GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.3
 export PATH="$cli_dir:$PATH"
 gortexa version
 ```
@@ -218,7 +218,7 @@ gortexa version
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.29.2` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa upgrade --dry-run --to v0.29.3` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
 | `gortexa migrate --dry-run` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
 | `gortexa check` | Check tidy diffs, vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
@@ -231,14 +231,14 @@ files outside the module if you do not use version control. The two files are
 published separately. If an upgrade is interrupted, restore both from the
 same revision before retrying. Rebuild and test with your deployment tags.
 
-For a new service, `gortexa create shop --framework-version v0.29.2` opts into
+For a new service, `gortexa create shop --framework-version v0.29.3` opts into
 the published module. Plain `create` keeps the embedded framework. For an
 existing scaffold, use a clean Git checkout and the full ID of a trusted,
 unmodified scaffold commit. Keep the original checkout for rollback.
 
 ```sh
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.2 --dry-run
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.2 --out ../shop-next
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.3 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.3 --out ../shop-next
 (cd ../shop-next && gortexa check)
 ```
 
@@ -597,6 +597,59 @@ expire while an external operation is still running. Persist the domain
 idempotency key in the transaction that applies the change and reconcile
 unknown provider outcomes before sending anything again. For rollback,
 stop new commands, drain handlers and preserve both domain and replay records.
+
+### Readiness and coordination in v0.29.3
+
+Register `health.Workers.Readiness` with the application's health registry.
+Register each required or optional loop once and call `Beat` after a
+successful poll, including empty polls. Call `Stop` when the loop exits.
+A required worker fails readiness until its first success, after its maximum
+age, or on stop. Optional workers remain visible in `Snapshot`. Public probe
+responses share a one-second cache. Liveness is independent.
+
+For PostgreSQL, register the check from `storage/pghealth.Readiness`. Bound
+the whole check with `Timeout`. Set `RequireWriter` to reject recovery and
+read-only sessions. At the configured acquired-connection ratio, a successful
+probe reports degraded. A failed acquisition or statement reports unhealthy.
+The probe cannot predict which server a later transaction will use.
+
+- Use `storage/pglock.RunTx` for database-only work with PgBouncer transaction
+  pooling. A busy lock returns `false, nil`. Commit or rollback releases it.
+- For work spanning transactions, share one `pglock.SessionGroup` per
+  dedicated, session-affine pool. Set `SessionAffinity` only after verifying
+  the connection mode. [PgBouncer transaction pooling](https://www.pgbouncer.org/features.html)
+  cannot support this mode. Keep the work timeout longer than the check interval.
+- `TryRun` shares one result per namespaced key. Caller cancellation stops
+  waiting and leaves the shared work running. Honour the callback context.
+  A connection failure cancels the callback and an uncertain unlock discards
+  the session. Detection is periodic. Fence durable writes and keep external
+  effects idempotent even when using advisory locks.
+
+Before rollback, drain workers and confirm all lock-owning sessions have
+ended. Keep existing readiness checks until the replacement has been tested.
+
+### Application configuration in v0.29.3
+
+Use [config/envload](config/envload/example_test.go) for application-owned
+structs. The existing framework loader is unchanged. Tag scalar fields with
+`env`, nest with `__` by default and choose the exact prefix, including its
+delimiter, with `WithPrefix`. The default prefix is empty. Configure aliases
+with their exact case and fully qualified destination keys.
+
+A canonical key takes precedence over aliases in declaration order, then
+the field default. Split aliases are atomic groups. A partial canonical
+group or mixed source fails the whole load. Malformed aliases return a
+`ParseError` naming the alias. Assign credential fields the type `config.Secret`
+and tag them `credential:"true"`. Keep defaults free of credentials.
+
+After all overrides, call `config.FingerprintOf(app, label, report.Overrides())`.
+The hash covers effective exported values only. It excludes the label,
+source names and credential values. Use `config.ExcludePaths("Server.Addr")`
+for instance-specific Go fields. If operators must compare secret rotation,
+supply `config.DigestCredentials` with an independent random key of at least
+32 bytes held by every compared instance. Keep keys and values out of logs.
+Store the previous settings separately for rollback. A fingerprint cannot
+restore a configuration or prove an instance is authorised.
 
 ### Release acceptance
 

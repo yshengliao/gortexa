@@ -11,6 +11,16 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.29.3] - 2026-12-22
+
+### Added
+
+- Worker heartbeat readiness, optional PostgreSQL writer and saturation
+  probes, transaction advisory locks and shared work on dedicated sessions.
+- Application environment loading with exact aliases, atomic groups and
+  value-free source reports. Effective configuration fingerprints exclude
+  credentials unless a comparison key is explicitly supplied.
+
 ## [0.29.2] - 2026-12-22
 
 ### Added
@@ -476,7 +486,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.2...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.3...HEAD
+[0.29.3]: https://github.com/yshengliao/gortexa/compare/v0.29.2...v0.29.3
 [0.29.2]: https://github.com/yshengliao/gortexa/compare/v0.29.1...v0.29.2
 [0.29.1]: https://github.com/yshengliao/gortexa/compare/v0.29.0...v0.29.1
 [0.29.0]: https://github.com/yshengliao/gortexa/compare/v0.28.12...v0.29.0

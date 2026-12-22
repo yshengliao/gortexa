@@ -234,7 +234,13 @@ jobs:
           # Force the storage and Redis integration tests (fail instead of
           # skip) against the compose PgBouncer and the redis service.
           PGBOUNCER_DSN: postgres://postgres@127.0.0.1:6432/gortexa?sslmode=disable
+          POSTGRES_TEST_DSN: postgres://postgres@127.0.0.1:5432/gortexa?sslmode=disable
           REDIS_ADDR: 127.0.0.1:6379
+
+      - name: Verify PostgreSQL writer, standby and promotion
+        if: github.repository == 'yshengliao/gortexa'
+        timeout-minutes: 5
+        run: bash .github/scripts/acceptance-postgres.sh
 
       - name: Lint
         run: make lint
