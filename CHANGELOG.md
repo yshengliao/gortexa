@@ -11,23 +11,18 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
-The next release targets v0.29.0. The remaining pre-1.0 work is planned on the v0.29.x line.
+## [0.29.4] - 2026-12-22
 
-### Planned for v0.29.1 (separate candidate)
+### Added
 
-- Opt-in single-attempt HTTP client with explicit outcome classification and
-  a per-provider circuit breaker. Existing clients retain their defaults.
-- PostgreSQL work leases, version-checked finalisation, status verification
-  and bounded database retries. Applications supply their own table.
+- Add opt-in per-instance HTTP counters and latency histograms, pool, worker
+  and outbox gauges, and fixed-field audit events for signed operations.
+- Configure both OTLP gRPC signals together. Check the trace in an isolated
+  Jaeger instance and validate Prometheus exposition with promtool.
 
-### Planned for v0.29.2 (separate candidate)
+## [0.29.3] - 2026-12-22
 
-- Opt-in tenant and operator request signatures with key rotation and bounded
-  body reads, plus scoped HTTP idempotency with fenced PostgreSQL claims.
-- Migrate imports of these three subpackages explicitly, preserving other
-  application import paths.
-
-### Planned for v0.29.3 (separate candidate)
+### Added
 
 - Worker heartbeat readiness, optional PostgreSQL writer and saturation
   probes, transaction advisory locks and shared work on dedicated sessions.
@@ -35,16 +30,29 @@ The next release targets v0.29.0. The remaining pre-1.0 work is planned on the v
   value-free source reports. Effective configuration fingerprints exclude
   credentials unless a comparison key is explicitly supplied.
 
-### Planned for v0.29.4 (separate candidate)
-
-- Add opt-in per-instance HTTP counters and latency histograms, pool, worker
-  and outbox gauges, and fixed-field audit events for signed operations.
-- Configure both OTLP gRPC signals together. Check the trace in an isolated
-  Jaeger instance and validate Prometheus exposition with promtool.
+## [0.29.2] - 2026-12-22
 
 ### Added
 
-- The development CLI adds `update`, `outdated`, `upgrade`, `migrate`,
+- Opt-in tenant and operator request signatures with key rotation and bounded
+  body reads, plus scoped HTTP idempotency with fenced PostgreSQL claims.
+- Migrate imports of these three subpackages explicitly, preserving other
+  application import paths.
+
+## [0.29.1] - 2026-12-22
+
+### Added
+
+- Opt-in single-attempt HTTP client with explicit outcome classification and
+  a per-provider circuit breaker. Existing clients retain their defaults.
+- PostgreSQL work leases, version-checked finalisation, status verification
+  and bounded database retries. Applications supply their own table.
+
+## [0.29.0] - 2026-12-22
+
+### Added
+
+- The CLI adds `update`, `outdated`, `upgrade`, `migrate`,
   `config validate`, `check`, `audit` and `bench`. Use a separate installation
   directory for custom CLI builds. Scaffold migration requires a pristine
   baseline commit and writes to a new directory.
@@ -487,7 +495,12 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.12...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.4...HEAD
+[0.29.4]: https://github.com/yshengliao/gortexa/compare/v0.29.3...v0.29.4
+[0.29.3]: https://github.com/yshengliao/gortexa/compare/v0.29.2...v0.29.3
+[0.29.2]: https://github.com/yshengliao/gortexa/compare/v0.29.1...v0.29.2
+[0.29.1]: https://github.com/yshengliao/gortexa/compare/v0.29.0...v0.29.1
+[0.29.0]: https://github.com/yshengliao/gortexa/compare/v0.28.12...v0.29.0
 [0.28.12]: https://github.com/yshengliao/gortexa/compare/v0.28.11...v0.28.12
 [0.28.11]: https://github.com/yshengliao/gortexa/compare/v0.28.10...v0.28.11
 [0.28.10]: https://github.com/yshengliao/gortexa/compare/v0.28.9...v0.28.10

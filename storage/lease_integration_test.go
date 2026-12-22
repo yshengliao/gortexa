@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/yshengliao/gortexa/apperr"
 	"github.com/yshengliao/gortexa/config"
 	"github.com/yshengliao/gortexa/storage"
 )
@@ -201,7 +202,7 @@ func TestRetryTx(t *testing.T) {
 		code           string
 		failures, want int
 		success        bool
-	}{{"40P01", 1, 2, true}, {"40001", 3, 3, false}, {"23505", 1, 1, false}} {
+	}{{"40P01", 1, 2, true}, {"40001", 3, 3, false}, {"23505", 1, 1, false}, {"08006", 1, 1, false}} {
 		attempts := 0
 		err := storage.RetryTx(ctx, pool, func(tx pgx.Tx) error {
 			attempts++
@@ -212,6 +213,15 @@ func TestRetryTx(t *testing.T) {
 			_, err := tx.Exec(ctx, "SELECT 1")
 			return err
 		})
+		if !tc.success {
+			want := 503
+			if tc.code == "23505" {
+				want = 500
+			}
+			if st, _ := apperr.ToHTTP(err); st != want {
+				t.Fatalf("SQLSTATE %s gave %d, want %d", tc.code, st, want)
+			}
+		}
 		if (err == nil) != tc.success || attempts != tc.want {
 			t.Fatal(tc, attempts, err)
 		}
