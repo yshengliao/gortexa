@@ -93,6 +93,7 @@ The next release targets v0.29.0. The remaining pre-1.0 work is planned on the v
 
 ### Fixed
 
+- CLI upgrades check staged and unstaged module changes in nested Git projects.
 - MCP honours Accept weights, exclusions and repeated fields. A null method
   is an invalid request. Schema generation reports missing service descriptors
   and unsupported ListValue fields.

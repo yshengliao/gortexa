@@ -219,6 +219,12 @@ Use that binary throughout the following steps.
 | `gortexa audit --scan symbol` | Run govulncheck on the selected project. Package and module scans have broader scope than reachable calls. |
 | `gortexa bench --scenario http --out before.txt` | Save raw timings. Compare a subsequent run with `--compare before.txt --ci --report markdown`. |
 
+Run `upgrade` in the consumer module. Commit or preserve local edits to
+`go.mod` and `go.sum` first, including in a monorepo. Keep a copy of both
+files outside the module if you do not use version control. The two files are
+published separately. If an upgrade is interrupted, restore both from the
+same revision before retrying. Rebuild and test with your deployment tags.
+
 For a new service, `gortexa create shop --framework-version v0.28.12` opts into
 the published module. Plain `create` keeps the embedded framework. For an
 existing scaffold, use a clean Git checkout and the full ID of a trusted,
