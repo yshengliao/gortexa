@@ -202,17 +202,23 @@ Notes:
 | `gortexa skills install` / `list` | Wire the AI-assist skills into Claude/Codex/Copilot/Antigravity. |
 | `gortexa doctor` | Check the Go toolchain and proto tools. |
 
-### Maintenance commands in the v0.29 development CLI
+### Maintenance commands since v0.29.0
 
-The v0.28.12 binary predates these commands. Build the development CLI to a
-separate path with `go build -o ./bin/gortexa ./cmd/gortexa` after bootstrap.
-Use that binary throughout the following steps.
+If you use a customised CLI, keep it in its current directory. Install the
+new CLI in a separate directory and check its version before migration.
+
+```sh
+cli_dir=$(mktemp -d)
+GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.1
+export PATH="$cli_dir:$PATH"
+gortexa version
+```
 
 | Command | Scope |
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.28.12` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa upgrade --dry-run --to v0.29.1` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
 | `gortexa migrate --dry-run` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
 | `gortexa check` | Check tidy diffs, vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
@@ -225,14 +231,14 @@ files outside the module if you do not use version control. The two files are
 published separately. If an upgrade is interrupted, restore both from the
 same revision before retrying. Rebuild and test with your deployment tags.
 
-For a new service, `gortexa create shop --framework-version v0.28.12` opts into
+For a new service, `gortexa create shop --framework-version v0.29.1` opts into
 the published module. Plain `create` keeps the embedded framework. For an
 existing scaffold, use a clean Git checkout and the full ID of a trusted,
 unmodified scaffold commit. Keep the original checkout for rollback.
 
 ```sh
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.28.12 --dry-run
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.28.12 --out ../shop-next
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.1 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.1 --out ../shop-next
 (cd ../shop-next && gortexa check)
 ```
 
@@ -504,9 +510,9 @@ throughout the patch series.
 | v0.29.5 | Optional outbox and fault-injection helpers | Isolated database checks, replay equivalence and redrive after a sink outage |
 | v0.29.6 and later patches | Dependency review and API freeze | Consumer builds, compatibility checks, migration and rollback rehearsal |
 
-### Transaction services in the v0.29.1 working tree
+### Transaction services in v0.29.1
 
-These opt-in APIs are under test. Keep existing clients and pool settings for
+These APIs are opt-in. Keep existing clients and pool settings for
 ordinary HTTP traffic. Configure one `client.NewSingleAttemptClient` per
 provider, with a positive `Timeout` and `MaxResponseBytes`. Each call uses a
 fresh HTTP/1 connection, without redirects, environment proxies or retries.

@@ -1,6 +1,12 @@
 name: CI
 
 on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Recheck a published v0.29.x tag using the current CI workflow'
+        type: string
+        required: true
   pull_request:
   push:
     branches: [main]
@@ -9,7 +15,7 @@ on:
     - cron: "0 6 * * *"
 
 concurrency:
-  group: ci-${{ github.event_name == 'schedule' && 'schedule' || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'schedule' && 'schedule' || github.ref }}
   # Only superseded PR runs are cancelled: every commit on main is a release
   # candidate and must keep a completed run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -19,7 +25,7 @@ env:
 
 jobs:
   ci:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || (github.repository == 'yshengliao/gortexa' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     # The job only reads the repository; nothing here writes to it.
     permissions:
@@ -38,8 +44,15 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
+      - name: Validate the release ref for manual checks
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: '[[ "$RELEASE_TAG" =~ ^v0\.29\.(0|[1-9][0-9]*)$ ]]'
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || '' }}
+          persist-credentials: ${{ github.event_name != 'workflow_dispatch' }}
           fetch-depth: 0
 
       - uses: actions/setup-go@v7
@@ -73,15 +86,17 @@ jobs:
       # different default) skips the fetch and the Makefile gate falls back.
       # On a push, origin/main already is the pushed commit, so the gate
       # compares against the pre-push commit instead (none on a new branch).
+      # Keep the full checkout intact. A depth-one fetch of main can make
+      # the tag itself shallow and hide its predecessor from acceptance-base.
       - name: Fetch the buf breaking base
         env:
           BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: |
           if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
-            && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            && git fetch --no-tags origin "$BEFORE"; then
             echo "BUF_AGAINST=.git#ref=$BEFORE" >> "$GITHUB_ENV"
           else
-            git fetch --no-tags --depth=1 origin main || echo "no origin/main — buf breaking gate will be skipped"
+            git fetch --no-tags origin main || echo "no origin/main — buf breaking gate will be skipped"
           fi
 
       - name: Generate (buf lint + generate)
@@ -116,7 +131,7 @@ jobs:
         run: |
           if [ -d api ]; then
             v="$(go list -m -f '{{.Version}}' github.com/yshengliao/gortexa/api)"
-            git fetch --no-tags --depth=1 origin "refs/tags/api/$v"
+            git fetch --no-tags origin "refs/tags/api/$v"
             if ! git diff --exit-code --stat FETCH_HEAD HEAD -- api proto/gortexa/ai; then
               echo "api/ differs from api/$v, which go.mod requires: tag the api module and bump the require" >&2
               exit 1
@@ -156,18 +171,26 @@ jobs:
       # have and adds no bullet under "### Breaking" in CHANGELOG.md's
       # [Unreleased] section. A push to main only reports. A scaffold (no
       # CHANGELOG.md, no tags yet) skips.
-      - name: API compatibility (gorelease)
+      - name: API compatibility (gorelease or tagged apidiff)
         env:
           BASE_REF: ${{ github.base_ref }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           if [ ! -f CHANGELOG.md ]; then echo "no CHANGELOG.md — skipping"; exit 0; fi
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            tag="$(bash .github/scripts/acceptance-base.sh | sed -n 's/^baseline=//p')"
-            test -n "$tag" || exit 1
-          else
-            tag="$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' \
-              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
+          # gorelease suggests the next version and requires the newest
+          # published base. For an existing tag compare its actual exported
+          # API with its predecessor, including on a manual recheck.
+          if [ "$GITHUB_REF_TYPE" = tag ] || [ -n "$RELEASE_TAG" ]; then
+            release=${RELEASE_TAG:-$GITHUB_REF_NAME}
+            baseline=$(GITHUB_REF_TYPE=tag GITHUB_REF_NAME="$release" bash .github/scripts/acceptance-base.sh | sed -n 's/^baseline=//p')
+            test -n "$baseline" || exit 1
+            git show "$GITHUB_SHA:.github/scripts/acceptance-api.sh" > "$RUNNER_TEMP/acceptance-api.sh"
+            echo "Checking $release at $(git rev-parse HEAD) against $baseline"
+            bash "$RUNNER_TEMP/acceptance-api.sh" "$baseline"
+            exit 0
           fi
+          tag="$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
           if [ -z "$tag" ]; then echo "no vX.Y.Z tag — skipping"; exit 0; fi
           # "pkg: change" lines under "## incompatible changes" in a report.
           incompatible() { awk '/^# /{p=$2; next} /^## /{i=/^## incompatible changes/; next} i&&NF{print p": "$0}' "$1" | sort; }
@@ -179,7 +202,7 @@ jobs:
             echo "::warning::incompatible API changes since $tag; list them under Breaking in CHANGELOG.md"
             exit 0
           fi
-          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          git fetch --no-tags origin "$BASE_REF"
           git worktree add --detach "$RUNNER_TEMP/base" FETCH_HEAD
           (cd "$RUNNER_TEMP/base" && gorelease -base="$tag") > "$RUNNER_TEMP/base.txt" || true
           git worktree remove --force "$RUNNER_TEMP/base"
@@ -225,12 +248,20 @@ jobs:
   # CLI from the change under test, scaffolds from this checkout, and runs the
   # scaffold's own gates, then adds an API with `gortexa gen` and runs them again.
   scaffold:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || (github.repository == 'yshengliao/gortexa' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
+      - name: Validate the release ref for manual checks
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: '[[ "$RELEASE_TAG" =~ ^v0\.29\.(0|[1-9][0-9]*)$ ]]'
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || '' }}
+          persist-credentials: ${{ github.event_name != 'workflow_dispatch' }}
 
       - uses: actions/setup-go@v7
         with:
