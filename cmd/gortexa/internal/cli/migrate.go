@@ -166,14 +166,8 @@ func migrateProject(cmd *cobra.Command, root, module, out, target string, previe
 			return err
 		}
 	}
-	// Refuse to silently drop files under gen/ that the new layout cannot reproduce.
-	for _, rel := range strings.Split(inventory.String(), "\x00") {
-		if !strings.HasPrefix(rel, "gen/") {
-			continue
-		}
-		if !fileExists(filepath.Join(stage, rel)) {
-			return fmt.Errorf("generated output %q would disappear; review it before migrating", rel)
-		}
+	if err := checkGeneratedOutputs(stage, inventory.String(), legacy); err != nil {
+		return err
 	}
 	for _, args := range [][]string{{"get", layoutModule + "@" + to}, {"mod", "tidy"}, {"build", "-o", os.DevNull, "./..."}} {
 		if err := task(cmd, stage, cmd.OutOrStdout(), "go", args...); err != nil {
@@ -197,6 +191,22 @@ func migrateProject(cmd *cobra.Command, root, module, out, target string, previe
 		return err
 	}
 	cmd.Println("Built", dest, "— review local customisations and run gortexa check before cut-over.")
+	return nil
+}
+
+func checkGeneratedOutputs(stage, inventory string, legacy bool) error {
+	for rel := range strings.SplitSeq(inventory, "\x00") {
+		if !strings.HasPrefix(rel, "gen/") {
+			continue
+		}
+		// Only this v0.27 binding moves to the shared API module.
+		if legacy && rel == "gen/gortexa/ai/v1/annotations.pb.go" {
+			continue
+		}
+		if !fileExists(filepath.Join(stage, rel)) {
+			return fmt.Errorf("generated output %q would disappear; review it before migrating", rel)
+		}
+	}
 	return nil
 }
 

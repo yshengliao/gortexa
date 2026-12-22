@@ -148,6 +148,22 @@ esac`)
 	}
 }
 
+func TestMigrationChecksRelocatedBinding(t *testing.T) {
+	stage := t.TempDir()
+	const annotation = "gen/gortexa/ai/v1/annotations.pb.go\x00"
+	if err := checkGeneratedOutputs(stage, annotation, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkGeneratedOutputs(stage, annotation, false); err == nil {
+		t.Fatal("non-legacy migration ignored a missing output")
+	}
+	for _, name := range []string{"gen/gortexa/ai/v1/custom.pb.go", "gen/shop/v1/annotations.pb.go"} {
+		if err := checkGeneratedOutputs(stage, annotation+name+"\x00", true); err == nil || !strings.Contains(err.Error(), name) {
+			t.Fatalf("missing output %s: %v", name, err)
+		}
+	}
+}
+
 func TestMigrationBoundaries(t *testing.T) {
 	const mod = "example.org/shop"
 	src, dst := t.TempDir(), t.TempDir()
