@@ -4,9 +4,11 @@ package storage_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -26,7 +28,7 @@ import (
 // real PostgreSQL, catching migration/sqlc schema drift.
 //
 // Set PGBOUNCER_DSN to force the test (a connection failure then fails rather
-// than skips); without it, an unreachable local broker skips.
+// than skips). Only a refused connection to the default local broker skips.
 func TestPgBouncerPoolCRUD(t *testing.T) {
 	dsn := os.Getenv("PGBOUNCER_DSN")
 	forced := dsn != ""
@@ -37,15 +39,14 @@ func TestPgBouncerPoolCRUD(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	// NewPool pings eagerly: an unreachable broker is CatUnavailable (skip
-	// unless forced); anything else, such as a DSN parse failure (CatInternal),
-	// is a real bug.
 	pool, err := storage.NewPool(ctx, config.DBConfig{DSN: config.Secret(dsn), MaxConns: 4}, nil)
 	if err != nil {
-		if forced || !apperr.Is(err, apperr.CatUnavailable) {
-			t.Fatalf("new pool at %s: %v", dsn, err)
+		if !forced && errors.Is(err, syscall.ECONNREFUSED) {
+			t.Skip("local PgBouncer is offline (start it with: docker compose -f deploy/docker-compose.yaml up -d postgres pgbouncer)")
 		}
-		t.Skipf("pgbouncer not reachable: %v (start it with: docker compose -f deploy/docker-compose.yaml up -d postgres pgbouncer)", err)
+		// Both the DSN and the wrapped driver error can contain credentials.
+		_, body := apperr.ToHTTP(err)
+		t.Fatalf("PgBouncer pool setup failed (%s). Check the DSN and broker configuration.", body.Code)
 	}
 	t.Cleanup(pool.Close)
 
