@@ -92,6 +92,10 @@ func (p Phase) Run(ctx context.Context, h http.Handler) (Report, error) {
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	// Number originals in signer order for sampling only. Sampling the
+	// round-robin request index would select just one of two signers at 50%.
+	slots := len(p.Signers)
+	perSlot, extra := p.Count/slots, p.Count%slots
 	replayCount := p.Count * p.ReplayPercent / 100
 	times := make([]time.Duration, p.Count+replayCount)
 	var next atomic.Int64
@@ -118,8 +122,10 @@ func (p Phase) Run(ctx context.Context, h http.Handler) (Report, error) {
 					return
 				}
 				times[i] = d
-				index := i * p.ReplayPercent / 100
-				if (i+1)*p.ReplayPercent/100 > index {
+				slot := i % slots
+				rank := slot*perSlot + min(slot, extra) + i/slots
+				index := rank * p.ReplayPercent / 100
+				if (rank+1)*p.ReplayPercent/100 > index {
 					again, d, err := call(ctx, i)
 					if err == nil {
 						err = CompareReplay(w, again)

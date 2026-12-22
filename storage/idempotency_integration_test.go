@@ -217,12 +217,25 @@ func TestSignedPhase(t *testing.T) {
 		t.Fatal(err)
 	}
 	var executed atomic.Int64
-	h := auth(mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	commands := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		executed.Add(1)
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Set-Cookie", "private")
 		_, _ = io.WriteString(w, signature.Scope(r)+"\x00"+r.Header.Get("Idempotency-Key"))
-	})))
+	}))
+	var first, second atomic.Int64
+	h := auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		commands.ServeHTTP(w, r)
+		if w.Header().Get(idempotency.ReplayHeader) == "true" {
+			principal, _ := signature.FromContext(r.Context())
+			switch principal.Tenant {
+			case "first":
+				first.Add(1)
+			case "second":
+				second.Add(1)
+			}
+		}
+	}))
 	req := httptest.NewRequest("POST", "/commands", nil)
 	req.Header.Set("Idempotency-Key", "one")
 	if err := signers[0].Sign(req, time.Now(), 256); err != nil {
@@ -238,7 +251,10 @@ func TestSignedPhase(t *testing.T) {
 	if err != nil || report.Requests != 150 || report.Replays != 50 || report.PerSecond <= 0 || report.P99 < report.P50 || executed.Load() != 100 {
 		t.Fatal(report, err, executed.Load())
 	}
-	t.Logf("%+v", report)
+	if first.Load() != 25 || second.Load() != 25 {
+		t.Fatalf("replays per tenant: %d/%d", first.Load(), second.Load())
+	}
+	t.Logf("%+v replays per tenant: %d/%d", report, first.Load(), second.Load())
 	if err := commandtest.AwaitRecovery(ctx, time.Millisecond, func(ctx context.Context) (bool, error) {
 		var n, scopes int
 		err := pool.QueryRow(ctx, "SELECT count(*),count(distinct scope) FROM "+table+" WHERE status=200").Scan(&n, &scopes)

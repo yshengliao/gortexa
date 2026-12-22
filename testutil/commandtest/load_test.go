@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -83,6 +84,44 @@ func TestLoadPhases(t *testing.T) {
 	}
 	if len(p.Calls()) != 60 {
 		t.Fatal("lost calls")
+	}
+}
+
+func TestReplayMix(t *testing.T) {
+	a := commandtest.Signer{Principal: signature.Principal{Tenant: "first"}, Secret: bytes.Repeat([]byte("x"), 32)}
+	b := commandtest.Signer{Principal: signature.Principal{Tenant: "second"}, Secret: bytes.Repeat([]byte("y"), 32)}
+	for _, tc := range []struct {
+		name                          string
+		signers                       []commandtest.Signer
+		count, percent, first, second int
+	}{
+		{"equal", []commandtest.Signer{a, b}, 100, 50, 25, 25},
+		{"weighted", []commandtest.Signer{a, b, a}, 23, 40, 6, 3},
+		{"all", []commandtest.Signer{a, b}, 9, 100, 5, 4},
+		{"none", []commandtest.Signer{a, b}, 9, 0, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			seen := make(map[string]bool)
+			replays := make(map[string]int)
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				key := r.Header.Get("Idempotency-Key")
+				tenant := r.Header.Get(signature.TenantHeader)
+				mu.Lock()
+				defer mu.Unlock()
+				if seen[key] {
+					w.Header().Set(idempotency.ReplayHeader, "true")
+					replays[tenant]++
+				}
+				seen[key] = true
+				_, _ = w.Write([]byte(tenant))
+			})
+			phase := commandtest.Phase{Name: tc.name, Signers: tc.signers, Path: "/commands", Count: tc.count, Concurrency: 8, ReplayPercent: tc.percent}
+			report, err := phase.Run(t.Context(), h)
+			if err != nil || len(seen) != tc.count || report.Replays != tc.first+tc.second || replays["first"] != tc.first || replays["second"] != tc.second {
+				t.Fatalf("report=%+v replays=%v error=%v", report, replays, err)
+			}
+		})
 	}
 }
 
