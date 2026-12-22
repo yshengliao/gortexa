@@ -3,6 +3,7 @@ package interceptor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -57,5 +58,15 @@ func TestBreakerPlainErrorCountsAsFailure(t *testing.T) {
 	}
 	if b := cb.get(method); b.state != cbOpen {
 		t.Fatalf("state = %v, want open after %d plain errors", b.state, 2)
+	}
+}
+
+func TestBreakerUnknownStatusIsNeutral(t *testing.T) {
+	unknown := status.Error(codes.Unknown, "unknown")
+	if classify(t.Context(), unknown) != outcomeNeutral || classify(t.Context(), fmt.Errorf("wrapped: %w", unknown)) != outcomeNeutral {
+		t.Fatal("gRPC Unknown counted as a server failure")
+	}
+	if classify(t.Context(), apperr.Wrap(apperr.CatUnavailable, "down", unknown)) != outcomeFailure {
+		t.Fatal("lost explicit error category")
 	}
 }

@@ -71,3 +71,32 @@ func BenchmarkBridgeHandlePost(b *testing.B) {
 		}
 	}
 }
+
+// Include request parsing, negotiation and response serialisation. Network
+// scheduling is deliberately outside the measured handler cost.
+func BenchmarkMCPPost(b *testing.B) {
+	const ping = `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	for _, tc := range []struct{ name, body, accept, media string }{
+		{"Ping", ping, "application/json", "application/json"},
+		{"List", list, "application/json", "application/json"},
+		{"WeightedSSE", list, "application/json;q=0.5, text/event-stream;q=1", "text/event-stream"},
+		{"Batch", "[" + ping + "," + list + "]", "*/*", "application/json"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			h := benchBridge(b).Handler()
+			body := []byte(tc.body)
+			b.ReportAllocs()
+			for b.Loop() {
+				r := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("Accept", tc.accept)
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				if w.Code != http.StatusOK || w.Header().Get("Content-Type") != tc.media || !bytes.Contains(w.Body.Bytes(), []byte(`"result"`)) {
+					b.Fatalf("invalid response: %d", w.Code)
+				}
+			}
+		})
+	}
+}

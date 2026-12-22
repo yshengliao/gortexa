@@ -6,6 +6,7 @@ package observability
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -78,14 +79,15 @@ func (f fanoutHandler) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 func (f fanoutHandler) Handle(ctx context.Context, rec slog.Record) error {
+	var result error
 	for _, h := range f {
 		if h.Enabled(ctx, rec.Level) {
 			if err := h.Handle(ctx, rec.Clone()); err != nil {
-				return err
+				result = errors.Join(result, err)
 			}
 		}
 	}
-	return nil
+	return result
 }
 
 func (f fanoutHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
@@ -136,19 +138,25 @@ func installErrorHandler() {
 		var last time.Time
 		otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
 			mu.Lock()
-			defer mu.Unlock()
 			if time.Since(last) < 30*time.Second {
+				mu.Unlock()
 				return
 			}
 			last = time.Now()
-			slog.Warn("otel export error (rate-limited to one per 30s)", "error", err)
+			mu.Unlock()
+			// Do not send diagnostics back through the failing exporter.
+			logger := slog.Default()
+			if sinks, ok := logger.Handler().(fanoutHandler); ok && len(sinks) > 0 {
+				logger = slog.New(sinks[0])
+			}
+			logger.Warn("otel export error (rate-limited to one per 30s)", "error", err)
 		}))
 	})
 }
 
 // SetupLogs builds the process logger and, when configured, an OTel Logs
 // exporter, and installs the logger as the slog default so package-level slog
-// calls (including OTel export errors) share its format and sinks.
+// calls share its format. OTel export errors stay on the local sink.
 func SetupLogs(ctx context.Context, logCfg config.LogConfig, obsCfg config.ObservConfig) (*slog.Logger, ShutdownFunc, error) {
 	installErrorHandler()
 	lvl, err := parseLevel(logCfg.Level)
@@ -165,11 +173,11 @@ func SetupLogs(ctx context.Context, logCfg config.LogConfig, obsCfg config.Obser
 		slog.SetDefault(logger)
 		return logger, noopShutdown, nil
 	}
-	exp, err := otlploggrpc.New(ctx, otlploggrpc.WithEndpoint(obsCfg.LogsOTLP), logSecurity(obsCfg.OTLPInsecure))
+	res, err := newResource(ctx, obsCfg.ServiceName, obsCfg.ServiceVersion)
 	if err != nil {
 		return nil, nil, err
 	}
-	res, err := newResource(ctx, obsCfg.ServiceName, obsCfg.ServiceVersion)
+	exp, err := otlploggrpc.New(ctx, otlploggrpc.WithEndpoint(obsCfg.LogsOTLP), logSecurity(obsCfg.OTLPInsecure))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -289,14 +297,14 @@ func SetupTracing(ctx context.Context, cfg config.ObservConfig) (ShutdownFunc, e
 		otel.SetTracerProvider(tracenoop.NewTracerProvider())
 		return noopShutdown, nil
 	}
+	res, err := newResource(ctx, cfg.ServiceName, cfg.ServiceVersion)
+	if err != nil {
+		return nil, err
+	}
 	exp, err := otlptracegrpc.New(ctx,
 		otlptracegrpc.WithEndpoint(cfg.TracingOTLP),
 		traceSecurity(cfg.OTLPInsecure),
 	)
-	if err != nil {
-		return nil, err
-	}
-	res, err := newResource(ctx, cfg.ServiceName, cfg.ServiceVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -317,14 +325,14 @@ func SetupMetrics(ctx context.Context, cfg config.ObservConfig) (ShutdownFunc, e
 		otel.SetMeterProvider(metricnoop.NewMeterProvider())
 		return noopShutdown, nil
 	}
+	res, err := newResource(ctx, cfg.ServiceName, cfg.ServiceVersion)
+	if err != nil {
+		return nil, err
+	}
 	exp, err := otlpmetricgrpc.New(ctx,
 		otlpmetricgrpc.WithEndpoint(cfg.MetricsOTLP),
 		metricSecurity(cfg.OTLPInsecure),
 	)
-	if err != nil {
-		return nil, err
-	}
-	res, err := newResource(ctx, cfg.ServiceName, cfg.ServiceVersion)
 	if err != nil {
 		return nil, err
 	}

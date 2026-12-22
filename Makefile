@@ -56,17 +56,22 @@ test:
 test-integration:
 	$(GO) test -race -tags integration ./...
 
+.PHONY: test-monitoring
+test-monitoring:
+	bash deploy/test-monitoring.sh
+
 cover:
 	$(GO) test -coverprofile=coverage.out -covermode=atomic ./...
 	@grep -vE '/gen/|/cmd/' coverage.out > coverage.filtered.out || true
 	$(GO) tool cover -func=coverage.filtered.out | tail -1
 
-# bench runs every microbenchmark and summarizes with benchstat. allocs/op and
-# B/op are machine-independent; ns/op depends on the host. bench.out is
-# gitignored. `make bootstrap` installs benchstat (tools/go.mod).
+# Serialise packages so benchmarks do not compete for CPU across test binaries.
+BENCHTIME ?= 1s
+BENCH_COUNT ?= 8
 bench:
-	$(GO) test -run='^$$' -bench=. -benchmem -count=8 ./... | tee bench.out
-	benchstat bench.out
+	$(GO) test -p=1 -run='^$$' -bench=. -benchmem -benchtime=$(BENCHTIME) -count=$(BENCH_COUNT) ./... > bench.out || { cat bench.out; exit 1; }
+	@cat bench.out
+	$(GO) -C tools tool benchstat "$(CURDIR)/bench.out"
 
 lint:
 	golangci-lint run ./...

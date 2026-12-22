@@ -92,6 +92,11 @@ func (c *memoryCache) Get(_ context.Context, key string) ([]byte, error) {
 
 func (c *memoryCache) Set(_ context.Context, key string, val []byte, ttl time.Duration) error {
 	if ttl < 0 {
+		c.mu.RLock()
+		defer c.mu.RUnlock()
+		if c.closed {
+			return errMemoryClosed
+		}
 		// A negative ttl used to persist the entry forever, the opposite of
 		// what a caller computing "expires_at - now" on an already-expired value
 		// meant; refuse it loudly instead.

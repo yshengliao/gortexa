@@ -462,8 +462,8 @@ func validateRPCRequest(fields map[string]json.RawMessage) (rpcRequest, json.Raw
 		return rpcRequest{}, requestID(fields, nullID), invalid
 	}
 
-	methodRaw, ok := fields["method"]
-	if !ok {
+	methodRaw := fields["method"]
+	if len(methodRaw) == 0 || methodRaw[0] != '"' {
 		return rpcRequest{}, requestID(fields, nullID), invalid
 	}
 	var method string
@@ -481,7 +481,9 @@ func validateRPCRequest(fields map[string]json.RawMessage) (rpcRequest, json.Raw
 
 	params := json.RawMessage(nil)
 	if raw, ok := fields["params"]; ok {
-		if !validRPCParams(method, raw) {
+		// The enclosing json.Unmarshal has already validated every RawMessage.
+		// JSON-RPC only permits structured params, even for notifications.
+		if len(raw) == 0 || (raw[0] != '{' && raw[0] != '[') {
 			return rpcRequest{}, idOrNull(id), invalid
 		}
 		params = raw
@@ -543,33 +545,12 @@ func validRPCID(raw json.RawMessage) bool {
 		if len(trimmed) > maxRPCIDNumberLen {
 			return false
 		}
-		var n json.Number
-		dec := json.NewDecoder(bytes.NewReader(trimmed))
-		dec.UseNumber()
-		if err := dec.Decode(&n); err != nil {
-			return false
-		}
-		if err := dec.Decode(&struct{}{}); err != io.EOF {
-			return false
-		}
-		// json.Number preserves the source text; an integer id has no fraction or
-		// exponent. This rejects "1.5" and "1e3" without any arithmetic.
-		return !strings.ContainsAny(n.String(), ".eE")
+		// Validate one complete JSON number without constructing a stream
+		// decoder or converting its digits. The original bytes are echoed.
+		return !bytes.ContainsAny(trimmed, ".eE") && json.Valid(trimmed)
 	default:
 		return false
 	}
-}
-
-func validRPCParams(_ string, raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return false
-	}
-	// JSON-RPC 2.0: params, if present, MUST be a structured value (object or
-	// array). Whether a specific method needs an object (e.g. tools/call) is a
-	// params-level concern resolved at dispatch as -32602 — not a request-shape
-	// (-32600) error, and never an error reply to a notification.
-	return (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed)
 }
 
 func (b *Bridge) dispatch(r *http.Request, req rpcRequest) rpcResponse {
@@ -708,7 +689,7 @@ func writeRPCStatus(w http.ResponseWriter, r *http.Request, status int, resp rpc
 // honoring the client's Accept header: SSE when requested, JSON otherwise, and
 // 406 when neither is acceptable.
 func writeRPCValue(w http.ResponseWriter, r *http.Request, status int, value any) {
-	responseType, ok := negotiateResponseType(r.Header.Get("Accept"))
+	responseType, ok := negotiateResponseType(strings.Join(r.Header.Values("Accept"), ","))
 	if !ok {
 		http.Error(w, "not acceptable", http.StatusNotAcceptable)
 		return
@@ -735,6 +716,9 @@ func writeRPCValue(w http.ResponseWriter, r *http.Request, status int, value any
 // isSupportedJSONContentType requires POST bodies to be JSON (application/json
 // or a +json media type) so the bridge never guesses at non-JSON payloads.
 func isSupportedJSONContentType(contentType string) bool {
+	if contentType == "application/json" {
+		return true
+	}
 	if contentType == "" {
 		return false
 	}
@@ -746,43 +730,57 @@ func isSupportedJSONContentType(contentType string) bool {
 	return mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")
 }
 
-// negotiateResponseType chooses the response media type from the Accept header,
-// honoring q-values (q=0 marks a type unacceptable) and preferring SSE when the
-// client explicitly accepts it. An empty Accept defaults to JSON.
+// A more specific range sets a representation's quality even when q=0.
+// Prefer SSE on ties only when the client asked for a text representation.
 func negotiateResponseType(accept string) (string, bool) {
-	if strings.TrimSpace(accept) == "" {
+	switch strings.TrimSpace(accept) {
+	case "text/event-stream":
+		return "text/event-stream", true
+	case "", "*/*", "application/json":
 		return "application/json", true
 	}
-
-	jsonAcceptable := false
-	eventStreamAcceptable := false
+	type preference struct {
+		specificity int
+		q           float64
+	}
+	var jsonPref, stream preference
 	for part := range strings.SplitSeq(accept, ",") {
-		mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(part))
+		media, params, err := mime.ParseMediaType(strings.TrimSpace(part))
 		if err != nil {
 			continue
 		}
-		if q, ok := params["q"]; ok {
-			quality, err := strconv.ParseFloat(q, 64)
-			if err != nil || quality <= 0 {
+		q := 1.0
+		if raw, ok := params["q"]; ok {
+			q, err = strconv.ParseFloat(raw, 64)
+			if err != nil || !(q >= 0 && q <= 1) {
 				continue
 			}
 		}
-		switch strings.ToLower(mediaType) {
-		case "text/event-stream", "text/*":
-			eventStreamAcceptable = true
-		case "application/json", "application/*", "*/*":
-			jsonAcceptable = true
+		match := func(p *preference, specificity int) {
+			if specificity > p.specificity || (specificity == p.specificity && q > p.q) {
+				*p = preference{specificity, q}
+			}
+		}
+		switch media {
+		case "*/*":
+			match(&jsonPref, 1)
+			match(&stream, 1)
+		case "application/*":
+			match(&jsonPref, 2)
+		case "text/*":
+			match(&stream, 2)
+		case "text/event-stream":
+			match(&stream, 3)
 		default:
-			if strings.HasSuffix(strings.ToLower(mediaType), "+json") {
-				jsonAcceptable = true
+			if media == "application/json" || strings.HasSuffix(media, "+json") {
+				match(&jsonPref, 3)
 			}
 		}
 	}
-
-	if eventStreamAcceptable {
+	if stream.q > jsonPref.q || (stream.q > 0 && stream.q == jsonPref.q && stream.specificity > 1) {
 		return "text/event-stream", true
 	}
-	if jsonAcceptable {
+	if jsonPref.q > 0 {
 		return "application/json", true
 	}
 	return "", false

@@ -97,6 +97,31 @@ func TestOTLPSecureByDefault(t *testing.T) {
 	}
 }
 
+// The server and the runtime image both load this file before applying env.
+func TestShippedConfigOTLPSecurity(t *testing.T) {
+	for _, local := range []bool{false, true} {
+		env := []string{
+			"GORTEXA_AUTH__JWT_SECRET=" + validSecret,
+			"GORTEXA_OBSERV__TRACING_OTLP=collector.example:4317",
+		}
+		if local {
+			env[1] = "GORTEXA_OBSERV__TRACING_OTLP=localhost:4317"
+			env = append(env, "GORTEXA_OBSERV__OTLP_INSECURE=true")
+		}
+		c, err := config.BuildUnvalidated(config.WithConfigFile("../etc/config.yaml"),
+			config.WithEnviron(func() []string { return env }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if c.Observ.TracingOTLP == "" || c.Observ.OTLPInsecure != local {
+			t.Errorf("endpoint=%q insecure=%t, want explicit opt-in=%t", c.Observ.TracingOTLP, c.Observ.OTLPInsecure, local)
+		}
+	}
+}
+
 // TestEnvSliceDecodingTrimsEntries verifies list entries are trimmed and empty
 // ones dropped: CORS and the MCP origin allowlist match entries exactly.
 func TestEnvSliceDecodingTrimsEntries(t *testing.T) {

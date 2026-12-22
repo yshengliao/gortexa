@@ -11,8 +11,10 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 	_ "google.golang.org/protobuf/types/known/anypb"
+	"google.golang.org/protobuf/types/known/durationpb"
 	_ "google.golang.org/protobuf/types/known/fieldmaskpb"
 	_ "google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	_ "google.golang.org/protobuf/types/known/wrapperspb"
 
 	aiv1 "github.com/yshengliao/gortexa/api/gen/gortexa/ai/v1"
@@ -53,6 +55,7 @@ func TestBuildIRRejectsUnsupportedWellKnownTypes(t *testing.T) {
 		typeName string
 		wantErr  string
 	}{
+		{name: "list", imported: "google/protobuf/struct.proto", typeName: ".google.protobuf.ListValue", wantErr: "google.protobuf.ListValue is not supported"},
 		{name: "value", imported: "google/protobuf/struct.proto", typeName: ".google.protobuf.Value", wantErr: "google.protobuf.Value is not supported"},
 		{name: "any", imported: "google/protobuf/any.proto", typeName: ".google.protobuf.Any", wantErr: "google.protobuf.Any is not supported"},
 	} {
@@ -134,4 +137,13 @@ func camelJSONName(name string) string {
 		parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]
 	}
 	return strings.Join(parts, "")
+}
+
+func TestSchemaTimeTypes(t *testing.T) {
+	for _, msg := range []proto.Message{&timestamppb.Timestamp{}, &durationpb.Duration{}} {
+		schema, err := schemaForWellKnownOrMessage(msg.ProtoReflect().Descriptor(), 0)
+		if err != nil || schema.Type != "string" {
+			t.Fatalf("%T: got %v, %v", msg, schema, err)
+		}
+	}
 }

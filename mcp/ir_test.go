@@ -1,6 +1,7 @@
 package mcp_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -113,16 +114,17 @@ func TestBuildIRRejectsRecursiveInputSchema(t *testing.T) {
 }
 
 func TestBuildIRRejectsDeeplyNestedInputSchema(t *testing.T) {
-	messages := []messageSpec{
-		{name: "Level0", fieldType: ".mcp.depthtest.Level1"},
-		{name: "Level1", fieldType: ".mcp.depthtest.Level2"},
-		{name: "Level2", fieldType: ".mcp.depthtest.Level3"},
-		{name: "Level3", fieldType: ".mcp.depthtest.Level4"},
-		{name: "Level4", fieldType: ".mcp.depthtest.Level5"},
-		{name: "Level5", fieldType: ".mcp.depthtest.Level6"},
-		{name: "Level6", fieldType: ".mcp.depthtest.Level7"},
-		{name: "Level7", fieldType: ".mcp.depthtest.Level8"},
-		{name: "Level8"},
+	// Eight levels are supported. Test both sides of the public boundary.
+	const limit = 8
+	messages := make([]messageSpec, limit+1)
+	for i := range messages {
+		messages[i].name = fmt.Sprintf("Level%d", i)
+		if i > 0 {
+			messages[i-1].fieldType = ".mcp.depthtest." + messages[i].name
+		}
+	}
+	if _, err := mcp.BuildIR(depthLimitService(t, "Level1", messages)); err != nil {
+		t.Fatalf("at limit: %v", err)
 	}
 	svc := depthLimitService(t, "Level0", messages)
 

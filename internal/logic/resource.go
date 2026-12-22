@@ -78,6 +78,9 @@ func (s *ResourceService) CreateResource(_ context.Context, req *resourcev1.Crea
 
 // GetResource returns a resource by id.
 func (s *ResourceService) GetResource(_ context.Context, req *resourcev1.GetResourceRequest) (*resourcev1.Resource, error) {
+	if req.GetId() == "" {
+		return nil, apperr.New(apperr.CatInvalidArgument, "resource.id is required")
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	r, ok := s.store[req.GetId()]
@@ -93,37 +96,51 @@ func (s *ResourceService) GetResource(_ context.Context, req *resourcev1.GetReso
 // Results are ordered by id; page_token is the id of the last item on the
 // previous page (results resume strictly after it).
 func (s *ResourceService) ListResources(_ context.Context, req *resourcev1.ListResourcesRequest) (*resourcev1.ListResourcesResponse, error) {
-	s.mu.RLock()
-	all := make([]*resourcev1.Resource, 0, len(s.store))
-	for _, r := range s.store {
-		if req.GetOwner() == "" || r.GetOwner() == req.GetOwner() {
-			all = append(all, clone(r))
-		}
-	}
-	s.mu.RUnlock()
-	slices.SortFunc(all, func(a, b *resourcev1.Resource) int { return cmp.Compare(a.GetId(), b.GetId()) })
-
-	// Seek past the page token (the last id returned on the previous page).
-	start := 0
-	if tok := req.GetPageToken(); tok != "" {
-		start = len(all)
-		for i, r := range all {
-			if r.GetId() > tok {
-				start = i
-				break
-			}
-		}
-	}
 	size := int(req.GetPageSize())
 	if size <= 0 {
 		size = defaultPageSize
 	}
-	end := min(start+size, len(all))
-	page := all[start:end]
+	s.mu.RLock()
+	// For a complete snapshot, avoid the ID buffer and sort the independent
+	// copies after unlocking so that writers need not wait for the sort.
+	if size >= len(s.store) && req.GetPageToken() == "" && req.GetOwner() == "" {
+		page := make([]*resourcev1.Resource, 0, len(s.store))
+		for _, row := range s.store {
+			page = append(page, clone(row))
+		}
+		s.mu.RUnlock()
+		slices.SortFunc(page, func(a, b *resourcev1.Resource) int { return cmp.Compare(a.GetId(), b.GetId()) })
+		return &resourcev1.ListResourcesResponse{Resources: page}, nil
+	}
+	defer s.mu.RUnlock()
 
+	// Keep only the smallest page of IDs after the cursor. Compact at two
+	// pages so we neither sort the whole store nor copy off-page messages.
+	token := req.GetPageToken()
+	size = min(size, len(s.store))
+	ids := make([]string, 0, min(len(s.store), 2*size))
+	var cutoff string
+	for id, r := range s.store {
+		if id <= token || (cutoff != "" && id >= cutoff) || (req.GetOwner() != "" && r.GetOwner() != req.GetOwner()) {
+			continue
+		}
+		ids = append(ids, id)
+		if len(ids) == 2*size {
+			slices.Sort(ids)
+			ids = ids[:size]
+			cutoff = ids[size-1]
+		}
+	}
+	slices.Sort(ids)
+	more := cutoff != "" || len(ids) > size
+	ids = ids[:min(size, len(ids))]
+	page := make([]*resourcev1.Resource, len(ids))
+	for i, id := range ids {
+		page[i] = clone(s.store[id])
+	}
 	resp := &resourcev1.ListResourcesResponse{Resources: page}
-	if end < len(all) && len(page) > 0 {
-		resp.NextPageToken = page[len(page)-1].GetId()
+	if more {
+		resp.NextPageToken = ids[len(ids)-1]
 	}
 	return resp, nil
 }
@@ -154,6 +171,9 @@ func (s *ResourceService) UpdateResource(_ context.Context, req *resourcev1.Upda
 
 // DeleteResource removes a resource by id.
 func (s *ResourceService) DeleteResource(_ context.Context, req *resourcev1.DeleteResourceRequest) (*emptypb.Empty, error) {
+	if req.GetId() == "" {
+		return nil, apperr.New(apperr.CatInvalidArgument, "resource.id is required")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.store[req.GetId()]; !ok {

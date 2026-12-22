@@ -3,6 +3,7 @@ package interceptor
 import (
 	"context"
 	"fmt"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -30,6 +31,33 @@ func BenchmarkRateLimiterAllow(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		l.allow(ctx)
+	}
+}
+
+// Include address formatting for native gRPC and unrelated metadata for the
+// gateway. The preformatted benchAddr above measures neither cost.
+func BenchmarkRateLimiterTransport(b *testing.B) {
+	for _, tc := range []struct {
+		name string
+		addr net.Addr
+	}{
+		{"TCP4", &net.TCPAddr{IP: net.IPv4(192, 0, 2, 7), Port: 12345}},
+		{"TCP6", &net.TCPAddr{IP: net.ParseIP("2001:db8::7"), Port: 12345}},
+		{"Gateway", rlLoopbackAddr{}},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			l := NewRateLimiter(RateLimitConfig{RPS: 1e9, Burst: 1e9, TTL: time.Hour})
+			ctx := peer.NewContext(b.Context(), &peer.Peer{Addr: tc.addr})
+			ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(
+				PeerIPMetaKey, "192.0.2.8", "authorization", "Bearer synthetic",
+				"user-agent", "bench", "traceparent", "synthetic", "content-type", "application/grpc"))
+			b.ReportAllocs()
+			for b.Loop() {
+				if !l.allow(ctx) {
+					b.Fatal("unexpected rejection")
+				}
+			}
+		})
 	}
 }
 

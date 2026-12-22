@@ -11,6 +11,68 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+The next release targets v0.29.0. The remaining pre-1.0 work is planned on the v0.29.x line.
+
+### Added
+
+- The development CLI adds `update`, `outdated`, `upgrade`, `migrate`,
+  `config validate`, `check`, `audit` and `bench`. Use a separate installation
+  directory for custom CLI builds. Scaffold migration requires a pristine
+  baseline commit and writes to a new directory.
+- New projects can opt into a released module with `create --framework-version`.
+  The default scaffold continues to embed its framework.
+
+- `mq.ValidateTopicToken` checks a single component such as a tenant ID
+  before subject assembly. `ValidateLiteralTopic` still accepts dotted subjects.
+- The manual Performance workflow runs serial benchmarks including authenticated
+  gRPC latency, concurrent writes, MCP negotiation and rate-limit identities.
+
+### Changed
+
+- The in-memory sample and newly generated services select IDs before cloning
+  the requested page. Existing generated services keep their own logic.
+- Rate limiting reads only the trusted peer metadata value on the gateway and
+  uses native TCP addresses directly. MCP skips redundant JSON parsing.
+
+### Breaking
+
+- With the framework chain enabled, replace singleton gRPC interceptor
+  options with grpc.ChainUnaryInterceptor or grpc.ChainStreamInterceptor.
+  Startup rejects options that would wrap authentication and recovery.
+- Redis rejects negative TTLs with InvalidArgument, matching the memory
+  cache. Skip expired writes or delete the key explicitly. Use zero only
+  for values that should persist.
+- Extra listeners require an explicit handler. Pass a dedicated mux instead
+  of relying on the process-wide default. Nil gRPC server options also fail
+  during construction.
+
+### Fixed
+
+- CLI upgrades check staged and unstaged module changes in nested Git projects.
+- MCP honours Accept weights, exclusions and repeated fields. A null method
+  is an invalid request. Schema generation reports missing service descriptors
+  and unsupported ListValue fields.
+- Bind failures skip the readiness delay while still closing resources and
+  running hooks. Cancellation during binding is a normal shutdown.
+  In-process health watches share the global limit only.
+- Missing JWT verifiers fail closed. Explicit gRPC Unknown statuses are neutral
+  for circuit breaking. Ordinary Go errors still count as failures.
+- A failed log sink no longer skips later sinks. Export diagnostics stay local.
+- RESP accepts the full signed 64-bit range. Failed benchmarks fail the make target.
+- The sample service rejects missing resource IDs before lookup or deletion.
+  Resource tests now run independently. The installer recognises versioned
+  development toolchains and future Go major versions.
+
+- The sample server and runtime image use TLS for OTLP by default. For a
+  local plaintext collector, set `GORTEXA_OBSERV__OTLP_INSECURE=true` for
+  the local process only. Check existing YAML files when upgrading.
+- Core NATS rejects cancelled or expired contexts before publishing or
+  subscribing. Cancellation interrupts a flush even without a deadline.
+  A flush error after enqueue leaves delivery uncertain.
+- Compose mounts the Collector configuration at the contrib image's default
+  path. The fast-burn rule uses `rpc_status_code`. Missing status labels and
+  failed Collector scrapes raise separate warnings.
+
 ## [0.28.12] - 2026-12-22
 
 ### Fixed

@@ -27,7 +27,7 @@ const layoutModule = "github.com/yshengliao/gortexa"
 const apiSubmodule = "/api"
 
 func newCreateCmd() *cobra.Command {
-	var module, ref, repo string
+	var module, ref, repo, framework string
 	cmd := &cobra.Command{
 		Use:   "create <path>",
 		Short: "Scaffold a new Gortexa project (clone the layout, rewrite the module path)",
@@ -35,14 +35,33 @@ func newCreateCmd() *cobra.Command {
 			"rewrites the module path so you get a working, batteries-included project\n" +
 			"(one h2c port: gRPC + HTTP/JSON + MCP) with a sample resource to learn from.",
 		Args: cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			dest := args[0]
 			if module == "" {
 				module = "github.com/example/" + filepath.Base(filepath.Clean(dest))
 			}
+			if framework != "" {
+				if !releaseTag.MatchString(framework) {
+					return fmt.Errorf("expected --framework-version vX.Y.Z")
+				}
+				if !cmd.Flags().Changed("ref") {
+					ref = framework
+				}
+				tmp, err := os.MkdirTemp("", "gortexa-layout-*")
+				if err != nil {
+					return err
+				}
+				defer func() { _ = os.RemoveAll(tmp) }()
+				layout := filepath.Join(tmp, "layout")
+				if err := createProject(layout, module, repo, ref); err != nil {
+					return err
+				}
+				return migrateProject(cmd, layout, module, dest, framework, false, true)
+			}
 			return createProject(dest, module, repo, ref)
 		},
 	}
+	cmd.Flags().StringVar(&framework, "framework-version", "", "use a released Go module instead of copying the framework")
 	cmd.Flags().StringVar(&module, "module", "", "go module path for the new project (default github.com/example/<name>)")
 	cmd.Flags().StringVar(&ref, "ref", "main", "git ref of the gortexa layout to clone")
 	cmd.Flags().StringVar(&repo, "repo", "https://github.com/yshengliao/gortexa", "gortexa layout repository URL")

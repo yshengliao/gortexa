@@ -150,10 +150,13 @@ func TestFanoutHandler(t *testing.T) {
 	t.Run("Handle propagates handler error", func(t *testing.T) {
 		var buf bytes.Buffer
 		inner := slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
-		f := fanoutHandler{errHandler{inner}}
+		f := fanoutHandler{errHandler{inner}, inner}
 		rec := slog.NewRecord(time.Now(), slog.LevelInfo, "boom", 0)
 		if err := f.Handle(context.Background(), rec); err == nil {
 			t.Fatal("Handle: want error, got nil")
+		}
+		if !strings.Contains(buf.String(), "boom") {
+			t.Fatal("failure skipped the next sink")
 		}
 	})
 
@@ -200,10 +203,13 @@ func TestInstallErrorHandlerRoutesToSlog(t *testing.T) {
 
 	var buf bytes.Buffer
 	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	var remote bytes.Buffer
+	slog.SetDefault(slog.New(fanoutHandler{slog.NewJSONHandler(&buf, nil), slog.NewJSONHandler(&remote, nil)}))
 	t.Cleanup(func() { slog.SetDefault(old) })
-
 	otel.Handle(errors.New("collector down"))
+	if remote.Len() != 0 {
+		t.Fatal("export error sent back to exporter")
+	}
 	if !strings.Contains(buf.String(), "collector down") {
 		t.Fatalf("otel export error not routed to slog, got %q", buf.String())
 	}

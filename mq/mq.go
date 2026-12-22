@@ -2,7 +2,9 @@
 // with two drivers (both tested against an embedded server):
 //
 //   - "nats" (default): core NATS, at-most-once. Publish is fire-and-forget
-//     plus flush; there is no redelivery, so a message whose handler failed
+//     plus flush. A context already done before enqueue prevents publication.
+//     Once queued, even a cancelled flush can leave a delivered message.
+//     There is no redelivery, so a message whose handler failed
 //     (or that arrived while no subscriber was up) is not seen again.
 //   - "jetstream": NATS JetStream, at-least-once. Publish blocks on the
 //     server's storage ack; a handler error negative-acks the message and the
@@ -39,6 +41,7 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"strings"
+	"unicode"
 
 	apperr "github.com/yshengliao/gortexa/apperr"
 	"github.com/yshengliao/gortexa/config"
@@ -130,12 +133,20 @@ func validateTopic(topic string) error {
 	return nil
 }
 
-// ValidateLiteralTopic reports whether topic names exactly one NATS subject:
-// non-empty, no whitespace, and no wildcard ("*", ">") or empty token. Use it
-// before building a topic from request data: a tenant id of ">" or "*" turns
-// "events."+tenant into a subscription to every tenant's stream, and "a.b"
-// crosses a token boundary. The core-NATS Subscribe deliberately accepts
-// wildcards (see the package doc); Publish and the jetstream driver never do.
+// ValidateTopicToken checks a single subject component, such as a tenant ID,
+// before interpolation into a NATS subject. The caller still authorises the ID.
+func ValidateTopicToken(token string) error {
+	if err := validateTopic(token); err != nil {
+		return err
+	}
+	if strings.ContainsAny(token, ".*>") || strings.IndexFunc(token, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return apperr.New(apperr.CatInvalidArgument, "mq: invalid subject token")
+	}
+	return nil
+}
+
+// ValidateLiteralTopic checks a complete NATS subject for empty and wildcard
+// tokens. Dots delimit tokens here. Use ValidateTopicToken for a single value.
 func ValidateLiteralTopic(topic string) error {
 	if err := validateTopic(topic); err != nil {
 		return err

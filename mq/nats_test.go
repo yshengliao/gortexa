@@ -4,6 +4,7 @@ package mq_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -30,6 +31,56 @@ func natsURL(t *testing.T) string {
 	srv := natsserver.RunRandClientPortServer()
 	t.Cleanup(srv.Shutdown)
 	return srv.ClientURL()
+}
+
+func TestNATSRejectsDoneContextBeforeSend(t *testing.T) {
+	pub, sub, err := mq.NewNATS(config.MQConfig{URL: config.Secret(natsURL(t))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pub.Close(context.Background()) })
+
+	const topic = "test.cancelled"
+	got := make(chan string, 3)
+	if err := sub.Subscribe(t.Context(), topic, func(_ context.Context, m mq.Message) error {
+		got <- string(m.Value)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithTimeout(t.Context(), -time.Second)
+	defer stop()
+	for _, tc := range []struct {
+		ctx context.Context
+		cat apperr.Category
+	}{
+		{cancelled, apperr.CatCanceled},
+		{expired, apperr.CatDeadlineExceeded},
+	} {
+		err := pub.Publish(tc.ctx, topic, mq.Message{Value: []byte("unexpected")})
+		if !errors.Is(err, tc.ctx.Err()) || !apperr.Is(err, tc.cat) {
+			t.Errorf("Publish: got %v, want %s wrapping %v", err, tc.cat, tc.ctx.Err())
+		}
+		err = sub.Subscribe(tc.ctx, "test.unused", func(context.Context, mq.Message) error { return nil })
+		if !errors.Is(err, tc.ctx.Err()) || !apperr.Is(err, tc.cat) {
+			t.Errorf("Subscribe: got %v, want %s wrapping %v", err, tc.cat, tc.ctx.Err())
+		}
+	}
+	// Delivery is ordered on this subscription. A sentinel avoids a sleep to
+	// prove that neither earlier publish was queued, even on a flush error.
+	if err := pub.Publish(t.Context(), topic, mq.Message{Value: []byte("sentinel")}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case msg := <-got:
+		if msg != "sentinel" {
+			t.Fatalf("received %q before sentinel", msg)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing sentinel")
+	}
 }
 
 func TestNATSPubSub(t *testing.T) {

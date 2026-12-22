@@ -15,11 +15,12 @@ import (
 const manifestFile = ".gortexa/project.json"
 
 type projectManifest struct {
-	CLIVersion     string `json:"cli_version"`
-	ModulePath     string `json:"module_path"`
-	ProtoNamespace string `json:"proto_namespace"`
-	SourceRepo     string `json:"source_repo"`
-	SourceRef      string `json:"source_ref"`
+	FrameworkModule bool   `json:"framework_module,omitempty"`
+	CLIVersion      string `json:"cli_version"`
+	ModulePath      string `json:"module_path"`
+	ProtoNamespace  string `json:"proto_namespace"`
+	SourceRepo      string `json:"source_repo"`
+	SourceRef       string `json:"source_ref"`
 }
 
 func writeManifest(root string, m projectManifest) error {

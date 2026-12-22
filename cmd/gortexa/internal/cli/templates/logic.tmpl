@@ -13,7 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	[[.GoPkg]] "[[.Module]]/gen/[[.GenDir]]"
-	apperr "[[.Module]]/apperr"
+	apperr "[[.FrameworkPath]]/apperr"
 )
 
 // [[.Entity]]Service is an in-memory implementation of
@@ -76,38 +76,51 @@ func (s *[[.Entity]]Service) Get[[.Entity]](_ context.Context, req *[[.GoPkg]].G
 // List[[.Plural]] returns stored [[.PluralSnake]] ordered by id, with paging.
 // page_token is the id of the last item on the previous page.
 func (s *[[.Entity]]Service) List[[.Plural]](_ context.Context, req *[[.GoPkg]].List[[.Plural]]Request) (*[[.GoPkg]].List[[.Plural]]Response, error) {
-	s.mu.RLock()
-	all := make([]*[[.GoPkg]].[[.Entity]], 0, len(s.store))
-	for _, r := range s.store {
-		all = append(all, clone[[.Entity]](r))
-	}
-	s.mu.RUnlock()
-	slices.SortFunc(all, func(a, b *[[.GoPkg]].[[.Entity]]) int { return cmp.Compare(a.GetId(), b.GetId()) })
-
-	start := 0
-	if tok := req.GetPageToken(); tok != "" {
-		start = len(all)
-		for i, r := range all {
-			if r.GetId() > tok {
-				start = i
-				break
-			}
-		}
-	}
-	// defaultPageSize bounds a List page when the caller does not set one.
-	// Kept function-local so multiple generated services can share package logic
-	// without colliding on a package-level identifier.
-	const defaultPageSize = 50
 	size := int(req.GetPageSize())
 	if size <= 0 {
-		size = defaultPageSize
+		size = 50
 	}
-	end := min(start+size, len(all))
-	page := all[start:end]
+	s.mu.RLock()
+	// For a complete snapshot, avoid the ID buffer and sort the independent
+	// copies after unlocking so that writers need not wait for the sort.
+	if size >= len(s.store) && req.GetPageToken() == "" {
+		page := make([]*[[.GoPkg]].[[.Entity]], 0, len(s.store))
+		for _, row := range s.store {
+			page = append(page, clone[[.Entity]](row))
+		}
+		s.mu.RUnlock()
+		slices.SortFunc(page, func(a, b *[[.GoPkg]].[[.Entity]]) int { return cmp.Compare(a.GetId(), b.GetId()) })
+		return &[[.GoPkg]].List[[.Plural]]Response{[[.Plural]]: page}, nil
+	}
+	defer s.mu.RUnlock()
 
+	// Keep only the smallest page of IDs after the cursor. Compact at two
+	// pages so we neither sort the whole store nor copy off-page messages.
+	token := req.GetPageToken()
+	size = min(size, len(s.store))
+	ids := make([]string, 0, min(len(s.store), 2*size))
+	var cutoff string
+	for id := range s.store {
+		if id <= token || (cutoff != "" && id >= cutoff) {
+			continue
+		}
+		ids = append(ids, id)
+		if len(ids) == 2*size {
+			slices.Sort(ids)
+			ids = ids[:size]
+			cutoff = ids[size-1]
+		}
+	}
+	slices.Sort(ids)
+	more := cutoff != "" || len(ids) > size
+	ids = ids[:min(size, len(ids))]
+	page := make([]*[[.GoPkg]].[[.Entity]], len(ids))
+	for i, id := range ids {
+		page[i] = clone[[.Entity]](s.store[id])
+	}
 	resp := &[[.GoPkg]].List[[.Plural]]Response{[[.Plural]]: page}
-	if end < len(all) && len(page) > 0 {
-		resp.NextPageToken = page[len(page)-1].GetId()
+	if more {
+		resp.NextPageToken = ids[len(ids)-1]
 	}
 	return resp, nil
 }

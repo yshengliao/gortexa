@@ -13,15 +13,23 @@ var templatesFS embed.FS
 // tmplData parameterizes the proto/logic code templates. Names are derived once
 // (see parseTarget) so every artifact agrees on casing.
 type tmplData struct {
-	Module      string // go module path, e.g. github.com/acme/app
-	Domain      string // proto package domain, e.g. billing
-	Version     string // proto package version, e.g. v1
-	GoPkg       string // generated package alias, e.g. billingv1
-	Entity      string // CamelCase entity, e.g. Invoice
-	Snake       string // snake_case entity, e.g. invoice
-	Plural      string // CamelCase plural, e.g. Invoices
-	PluralSnake string // snake_case plural, e.g. invoices
-	Namespace   string // project proto namespace, e.g. shop; empty in pre-v0.28 projects
+	FrameworkModule bool   // use the released module for framework packages
+	Module          string // go module path, e.g. github.com/acme/app
+	Domain          string // proto package domain, e.g. billing
+	Version         string // proto package version, e.g. v1
+	GoPkg           string // generated package alias, e.g. billingv1
+	Entity          string // CamelCase entity, e.g. Invoice
+	Snake           string // snake_case entity, e.g. invoice
+	Plural          string // CamelCase plural, e.g. Invoices
+	PluralSnake     string // snake_case plural, e.g. invoices
+	Namespace       string // project proto namespace, e.g. shop; empty in pre-v0.28 projects
+}
+
+func (d tmplData) FrameworkPath() string {
+	if d.FrameworkModule {
+		return layoutModule
+	}
+	return d.Module
 }
 
 // ProtoPackage is the generated service's proto package. It carries the

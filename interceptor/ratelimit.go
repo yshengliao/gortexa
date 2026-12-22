@@ -143,6 +143,11 @@ func peerKey(ctx context.Context) string {
 	if ip := clientip.Forwarded(ctx); ip != "" {
 		return ipKey(ip)
 	}
+	if tcp, ok := p.Addr.(*net.TCPAddr); ok {
+		if a := tcp.AddrPort().Addr(); a.IsValid() {
+			return addrKey(a)
+		}
+	}
 	addr := p.Addr.String()
 	if host, _, err := net.SplitHostPort(addr); err == nil {
 		return ipKey(host)
@@ -155,9 +160,14 @@ func peerKey(ctx context.Context) string {
 // (including IPv4-mapped IPv6) and non-IP strings key as-is.
 func ipKey(host string) string {
 	a, err := netip.ParseAddr(host)
-	if err != nil {
+	if err != nil || a.Is4() {
+		// ParseAddr accepts only canonical dotted decimal for native IPv4.
 		return host
 	}
+	return addrKey(a)
+}
+
+func addrKey(a netip.Addr) string {
 	a = a.Unmap()
 	if a.Is4() {
 		return a.String()
@@ -169,11 +179,7 @@ func ipKey(host string) string {
 // is set by our own gateway/MCP metadata hooks to a single resolved IP,
 // so no list parsing is needed.
 func peerIP(ctx context.Context) string {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return ""
-	}
-	vals := md.Get(PeerIPMetaKey)
+	vals := metadata.ValueFromIncomingContext(ctx, PeerIPMetaKey)
 	if len(vals) == 0 {
 		return ""
 	}

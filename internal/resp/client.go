@@ -15,6 +15,9 @@ import (
 // ErrNil is returned by Get when the key does not exist (a RESP null bulk).
 var ErrNil = errors.New("resp: nil")
 
+// ErrNegativeTTL indicates a rejected SET with a negative expiry.
+var ErrNegativeTTL = errors.New("resp: negative ttl")
+
 var errClosed = errors.New("resp: client is closed")
 
 // Default tunables (used when the corresponding Option is zero).
@@ -316,9 +319,17 @@ func (c *Client) Get(ctx context.Context, key string) (string, error) {
 	return s, nil
 }
 
-// Set stores value under key. ttl > 0 sets a millisecond expiry (PX); ttl <= 0
+// Set stores value under key. ttl > 0 sets a millisecond expiry (PX); ttl == 0
 // stores with no expiry.
 func (c *Client) Set(ctx context.Context, key, value string, ttl time.Duration) error {
+	if ttl < 0 {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.closed {
+			return errClosed
+		}
+		return ErrNegativeTTL
+	}
 	if ttl > 0 {
 		ms := ttl.Milliseconds()
 		if ms <= 0 {

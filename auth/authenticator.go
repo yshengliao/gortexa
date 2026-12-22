@@ -35,6 +35,9 @@ func NewJWTAuthenticator(v *Verifier) Authenticator {
 }
 
 func (a jwtAuthenticator) Authenticate(ctx context.Context) (context.Context, error) {
+	if a.v == nil {
+		return ctx, apperr.New(apperr.CatInternal, "auth: missing JWT verifier")
+	}
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
 		return ctx, apperr.New(apperr.CatUnauthenticated, "missing authorization")

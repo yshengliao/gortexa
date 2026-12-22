@@ -74,3 +74,35 @@ func TestCacheUnavailableErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestCacheTTLContract(t *testing.T) {
+	for _, driver := range []string{"memory", "redis"} {
+		t.Run(driver, func(t *testing.T) {
+			cfg := config.CacheConfig{Driver: driver}
+			if driver == "redis" {
+				cfg.Addr = miniredis.RunT(t).Addr()
+			}
+			c, err := cache.New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = c.Close() })
+			ctx := t.Context()
+			if err := c.Set(ctx, "k", []byte("original"), 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Set(ctx, "k", []byte("expired"), -time.Nanosecond); !apperr.Is(err, apperr.CatInvalidArgument) {
+				t.Errorf("negative TTL: %v", err)
+			}
+			if got, err := c.Get(ctx, "k"); err != nil || string(got) != "original" {
+				t.Errorf("value changed: %q, %v", got, err)
+			}
+			if err := c.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Set(ctx, "k", nil, -time.Second); !apperr.Is(err, apperr.CatUnavailable) {
+				t.Errorf("closed cache: %v", err)
+			}
+		})
+	}
+}

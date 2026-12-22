@@ -23,7 +23,7 @@ func TestRootRegistersSubcommands(t *testing.T) {
 	for _, c := range root.Commands() {
 		got[c.Name()] = true
 	}
-	for _, want := range []string{"create", "gen", "regen", "run", "tools", "skills", "doctor", "version"} {
+	for _, want := range []string{"create", "gen", "regen", "run", "tools", "skills", "doctor", "version", "upgrade", "update", "migrate", "outdated", "config", "check", "audit", "bench"} {
 		if !got[want] {
 			t.Errorf("root command missing subcommand %q", want)
 		}

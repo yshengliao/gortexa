@@ -2,6 +2,7 @@ package interceptor
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	apperr "github.com/yshengliao/gortexa/apperr"
 	"github.com/yshengliao/gortexa/observability"
@@ -266,6 +268,13 @@ func classify(ctx context.Context, err error) outcome {
 	}
 	if err == nil {
 		return outcomeSuccess
+	}
+	// Transport mapping sanitises Unknown to Internal. Preserve the original
+	// signal here, without treating ordinary Go errors as gRPC Unknown.
+	if _, appErr := errors.AsType[*apperr.Error](err); !appErr {
+		if s, ok := status.FromError(err); ok && s.Code() == codes.Unknown {
+			return outcomeNeutral
+		}
 	}
 	switch apperr.ToGRPCStatus(err).Code() {
 	case codes.Unavailable, codes.Internal, codes.DeadlineExceeded:
