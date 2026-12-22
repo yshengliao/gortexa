@@ -20,11 +20,9 @@ versions are reproducible across machines.
    ```bash
    gortexa tools install      # == go -C tools install tool
    ```
-   Or, from outside a checkout, the one-liner installer:
-   ```bash
-   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/yshengliao/gortexa/main/install.sh)"
-   ```
-   Or `make bootstrap`.
+   In a reviewed framework checkout use `make bootstrap`. Set a fresh
+   absolute `GOBIN` first to preserve installed tools. Set `GORTEXA_REF`
+   to the checked-out tag to verify HEAD and the two tool manifests.
 
 2. **Verify.**
    ```bash
@@ -33,7 +31,7 @@ versions are reproducible across machines.
    Confirms buf + the proto plugins + sqlc are on PATH, and that Go is new
    enough to reach 1.27: it reports `[ok]` from Go 1.21 up, since `GOTOOLCHAIN`
    auto-downloads 1.27 from there, and fails only below that. Ensure
-   `$(go env GOPATH)/bin` is on PATH (the Makefile adds it automatically).
+   `GOBIN` (default: the first GOPATH entry’s bin directory) is on PATH (the Makefile adds it automatically).
 
 3. **Upgrade or re-pin a tool** when needed (full module path required — bare
    tool names are rejected by `go get -tool`):
@@ -43,7 +41,7 @@ versions are reproducible across machines.
 
 ## Hard rules
 - The dev container ships a GOPRIVATE/GOPROXY that 403s; always build through
-  `make` (it exports the corrected env) or run `install.sh` first.
+  `make` (it exports the corrected env) as the installer only sets variables for its own process.
 - Do not add tools via ad-hoc `go install pkg@latest`; add a pinned `tool`
   directive (`gortexa tools sync pkg@version`) so installs stay reproducible.
 

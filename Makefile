@@ -1,6 +1,6 @@
 GO ?= go
 REDIS_TESTS := internal/resp/redistest
-GOBIN := $(shell $(GO) env GOPATH)/bin
+GOBIN := $(or $(shell $(GO) env GOBIN),$(firstword $(subst :, ,$(shell $(GO) env GOPATH)))/bin)
 
 # Override the container's broken GOPRIVATE/GOPROXY for every recipe shell
 # (Make-exported vars win over inherited OS env). See install.sh in the framework repo for the why.

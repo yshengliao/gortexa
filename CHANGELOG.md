@@ -11,6 +11,20 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.29.8] - 2026-12-23
+
+### Fixed
+
+- The installer no longer writes persistent Go settings or prints private
+  module patterns. It respects GOBIN and checks the local tag or branch and
+  tool manifests when GORTEXA_REF is set. Use a fresh checkout if they differ.
+- The quickstart isolates tools and the CLI from existing installations and
+  binds the local prototype to loopback. Existing services keep their listener
+  settings. To roll back, restore the previous PATH and GOBIN.
+- CI verifies the linter archive, drops public checkout credentials and
+  checks the generated service and MCP tools on release tags.
+
+
 ## [0.29.7] - 2026-12-22
 
 ### Fixed

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Recheck a published v0.29.x tag using the current CI workflow'
+        description: 'Recheck a v0.29.x tree using current API checks and its own available integration tests'
         type: string
         required: true
   pull_request:
@@ -22,6 +22,8 @@ concurrency:
 
 env:
   GOTOOLCHAIN: auto
+  LINT_URL: https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-linux-amd64.tar.gz
+  LINT_SHA256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
 
 jobs:
   go-checks:
@@ -76,7 +78,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || '' }}
-          persist-credentials: ${{ github.event_name != 'workflow_dispatch' }}
+          # Only private consumer repositories need authenticated follow-up fetches.
+          persist-credentials: ${{ github.event.repository.private && github.event_name != 'workflow_dispatch' }}
           fetch-depth: 0
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -97,14 +100,17 @@ jobs:
       - name: Put go-installed tools on PATH
         run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
-      - name: Install toolchain (buf + plugins + sqlc + govulncheck + golangci-lint)
+      - name: Install toolchain (buf + plugins + sqlc + govulncheck)
         run: |
           make bootstrap
-          # Pinned to the same ref as the binary: HEAD is the installer's default
-          # branch, so piping it to sh ran whatever landed there upstream, in a
-          # runner holding this checkout and a GITHUB_TOKEN.
-          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/v2.15.0/install.sh \
-            | sh -s -- -b "$(go env GOPATH)/bin" v2.15.0
+
+      - name: Verify and install golangci-lint (Linux amd64)
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --max-time 120 --retry 2 "$LINT_URL" -o lint.tar.gz
+          echo "$LINT_SHA256  lint.tar.gz" | sha256sum -c -
+          tar -xzf lint.tar.gz golangci-lint-2.15.0-linux-amd64/golangci-lint
+          install -m 755 golangci-lint-2.15.0-linux-amd64/golangci-lint "$(go env GOPATH)/bin/"
 
       # Tolerant: a repo without a main branch (e.g. a scaffold pushed with a
       # different default) skips the fetch and the Makefile gate falls back.
@@ -204,7 +210,8 @@ jobs:
           # API with its predecessor, including on a manual recheck.
           if [ "$GITHUB_REF_TYPE" = tag ] || [ -n "$RELEASE_TAG" ]; then
             release=${RELEASE_TAG:-$GITHUB_REF_NAME}
-            baseline=$(GITHUB_REF_TYPE=tag GITHUB_REF_NAME="$release" bash .github/scripts/acceptance-base.sh | sed -n 's/^baseline=//p')
+            git show "$GITHUB_SHA:.github/scripts/acceptance-base.sh" > "$RUNNER_TEMP/acceptance-base.sh"
+            baseline=$(GITHUB_REF_TYPE=tag GITHUB_REF_NAME="$release" bash "$RUNNER_TEMP/acceptance-base.sh" | sed -n 's/^baseline=//p')
             test -n "$baseline" || exit 1
             git show "$GITHUB_SHA:.github/scripts/acceptance-api.sh" > "$RUNNER_TEMP/acceptance-api.sh"
             echo "Checking $release at $(git rev-parse HEAD) against $baseline"
@@ -281,7 +288,12 @@ jobs:
       - name: Verify PostgreSQL writer, standby and promotion
         if: github.repository == 'yshengliao/gortexa'
         timeout-minutes: 5
-        run: bash .github/scripts/acceptance-postgres.sh
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ ! -f .github/scripts/acceptance-postgres.sh ]; then
+            echo "This historical tag predates the PostgreSQL role suite."
+            exit 0
+          fi
+          bash .github/scripts/acceptance-postgres.sh
 
       - name: Lint
         run: make lint
@@ -308,7 +320,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || '' }}
-          persist-credentials: ${{ github.event_name != 'workflow_dispatch' }}
+          persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
@@ -318,20 +330,35 @@ jobs:
       - name: Put go-installed tools on PATH
         run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
-      - name: Install toolchain (buf + plugins + golangci-lint)
-        run: |
-          make bootstrap
-          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/v2.15.0/install.sh \
-            | sh -s -- -b "$(go env GOPATH)/bin" v2.15.0
+      - name: Test installer isolation
+        if: github.repository == 'yshengliao/gortexa' && github.event_name != 'workflow_dispatch'
+        run: bash .github/scripts/installer-test.sh
 
-      # create clones a branch, and a PR checkout is a detached merge commit, so
-      # name it. The layout is this checkout's committed tree.
+      - name: Install pinned tools from the release tag or PR checkout
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: |
+          if [ -z "$RELEASE_TAG" ]; then
+            RELEASE_TAG=scaffold-e2e
+            git branch "$RELEASE_TAG" HEAD
+          fi
+          GORTEXA_REF="$RELEASE_TAG" make bootstrap
+          echo "LAYOUT_REF=$RELEASE_TAG" >> "$GITHUB_ENV"
+
+      - name: Verify and install golangci-lint (Linux amd64)
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --max-time 120 --retry 2 "$LINT_URL" -o lint.tar.gz
+          echo "$LINT_SHA256  lint.tar.gz" | sha256sum -c -
+          tar -xzf lint.tar.gz golangci-lint-2.15.0-linux-amd64/golangci-lint
+          install -m 755 golangci-lint-2.15.0-linux-amd64/golangci-lint "$(go env GOPATH)/bin/"
+
       - name: Scaffold a project from this checkout
         run: |
           go build -o "$RUNNER_TEMP/gortexa" ./cmd/gortexa
-          git branch scaffold-e2e HEAD
+          "$RUNNER_TEMP/gortexa" doctor
           "$RUNNER_TEMP/gortexa" create "$RUNNER_TEMP/app" --module github.com/example/app \
-            --repo "file://$GITHUB_WORKSPACE" --ref scaffold-e2e
+            --repo "file://$GITHUB_WORKSPACE" --ref "$LAYOUT_REF"
 
       - name: Check shared skills in the scaffold
         working-directory: ${{ runner.temp }}/app
@@ -356,6 +383,28 @@ jobs:
           make gen
           go mod tidy -diff
           make build vet test lint
+
+      - name: Verify loopback health, authentication and generated MCP tools
+        working-directory: ${{ runner.temp }}/app
+        shell: bash
+        run: |
+          go build -o "$RUNNER_TEMP/server" ./cmd/server
+          export GORTEXA_SERVER__ADDR=127.0.0.1:8080
+          GORTEXA_AUTH__JWT_SECRET="$(openssl rand -hex 32)" "$RUNNER_TEMP/server" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
+          url="http://$GORTEXA_SERVER__ADDR"
+          for _ in {1..30}; do
+            kill -0 "$pid"
+            if curl -fsS --max-time 2 "$url/healthz" >/dev/null 2>&1; then break; fi
+            sleep 0.5
+          done
+          test "$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' "$url/healthz")" = 200
+          test "$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' "$url/v1/resources/x")" = 401
+          curl -fsS --max-time 3 "$url/mcp" -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' |
+            jq -e '(["create_invoice","delete_invoice","get_invoice","list_invoices"] - [.result.tools[].name]) == []'
+          kill -0 "$pid"
 
   vuln:
     if: github.event_name == 'schedule'
