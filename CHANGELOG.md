@@ -13,6 +13,13 @@ touches it names the api version it needs.
 
 The next release targets v0.29.0. The remaining pre-1.0 work is planned on the v0.29.x line.
 
+### Planned for v0.29.1 (separate candidate)
+
+- Opt-in single-attempt HTTP client with explicit outcome classification and
+  a per-provider circuit breaker. Existing clients retain their defaults.
+- PostgreSQL work leases, version-checked finalisation, status verification
+  and bounded database retries. Applications supply their own table.
+
 ### Added
 
 - The development CLI adds `update`, `outdated`, `upgrade`, `migrate`,

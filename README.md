@@ -498,6 +498,41 @@ throughout the patch series.
 | v0.29.5 | Optional outbox and fault-injection helpers | Isolated database checks, replay equivalence and redrive after a sink outage |
 | v0.29.6 and later patches | Dependency review and API freeze | Consumer builds, compatibility checks, migration and rollback rehearsal |
 
+### Transaction services in the v0.29.1 working tree
+
+These opt-in APIs are under test. Keep existing clients and pool settings for
+ordinary HTTP traffic. Configure one `client.NewSingleAttemptClient` per
+provider, with a positive `Timeout` and `MaxResponseBytes`. Each call uses a
+fresh HTTP/1 connection, without redirects, environment proxies or retries.
+Allow for the extra connection cost. A classifier must explicitly recognise
+a complete reply before returning `Confirmed` or `Rejected`. A dropped reply or
+unrecognised body stays `Unknown`. Reconcile before taking any further action.
+An open circuit returns `NotSent` and `client.ErrCircuitOpen`.
+
+A minimal caller-owned table for `storage.NewLeaseStore` follows.
+
+```sql
+CREATE TABLE work_items (
+  id text PRIMARY KEY,
+  status text NOT NULL DEFAULT 'pending',
+  version bigint NOT NULL DEFAULT 0,
+  due_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  lease_until timestamptz
+);
+CREATE INDEX work_due ON work_items (due_at, id) WHERE status = 'pending';
+```
+
+1. Insert with a permanent, unique ID and call `InitialClaim` in the same
+   transaction. Commit before contacting a provider.
+2. Keep the external call outside `RetryTx`. On a known outcome, use
+   `Finalize` in the same transaction as the domain change. Roll back all
+   changes on any error, including `ErrStaleLease`. Never reset a version.
+3. For unknown outcomes, let `VerifyNext` query provider status after expiry.
+   Return an empty status when evidence is inconclusive. Never resend the
+   original command from this callback. Expiry cannot cancel a remote effect.
+4. To roll back, pause claimers and drain in-flight calls. Preserve pending
+   records for reconciliation. The framework creates and drops no tables.
+
 ### Release acceptance
 
 Each v0.29.x tag is a separate checkpoint. Keep the previous release available
