@@ -11,6 +11,16 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.28.12] - 2026-12-22
+
+### Fixed
+
+- External gRPC streams keep the first-message deadline until the full
+  five-byte prefix and declared payload arrive, including fragmented reads.
+  Subsequent messages are unaffected.
+- Concurrent JWKS lookups for an unknown key ID now wait for the in-flight
+  refresh. Cached keys remain available while the issuer responds.
+
 ## [0.28.11] - 2026-12-22
 
 ### Added
@@ -386,7 +396,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.11...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.28.12...HEAD
+[0.28.12]: https://github.com/yshengliao/gortexa/compare/v0.28.11...v0.28.12
 [0.28.11]: https://github.com/yshengliao/gortexa/compare/v0.28.10...v0.28.11
 [0.28.10]: https://github.com/yshengliao/gortexa/compare/v0.28.9...v0.28.10
 [0.28.9]: https://github.com/yshengliao/gortexa/compare/v0.28.8...v0.28.9

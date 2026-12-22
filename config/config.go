@@ -65,14 +65,14 @@ type ServerConfig struct {
 	// MaxHeaderBytes is the net/http header budget. Zero keeps the Go default.
 	MaxHeaderBytes int `koanf:"max_header_bytes"`
 	// GRPCFirstMessageTimeout bounds how long an external gRPC stream on the
-	// h2c port may wait for the first bytes of its request message after
+	// h2c port may wait for the complete first request message after
 	// HEADERS. grpc-go's ServeHTTP mode reads that message before any
 	// interceptor runs, so without this deadline a client can park streams
 	// that no stage of the chain (load shedding, rate limiting, auth) ever
 	// sees and that neither read_timeout (disabled) nor idle_timeout (fires
-	// only on a connection with no streams) ends. The deadline is cleared on
-	// the first successful read, so a slow body or a long-lived stream is not
-	// affected. Zero means the default (30s); a negative value disables it.
+	// only on a connection with no streams) ends. The deadline covers the 5-byte prefix
+	// and the declared payload. Subsequent messages have no such deadline.
+	// Zero means the default (30s); a negative value disables it.
 	GRPCFirstMessageTimeout time.Duration        `koanf:"grpc_first_message_timeout"`
 	EnableCORS              bool                 `koanf:"enable_cors"`
 	CORSOrigins             []string             `koanf:"cors_origins"`

@@ -1,10 +1,11 @@
 package kernel
 
 import (
+	"encoding/binary"
 	"io"
 	"net/http"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 )
 
@@ -22,7 +23,7 @@ func firstMessageTimeout(d time.Duration) time.Duration {
 }
 
 // withFirstMessageDeadline arms a read deadline on an external gRPC stream
-// that is cleared as soon as the first bytes of the request body arrive.
+// until grpc-go reads the complete first message (prefix and wire payload).
 //
 // grpc-go's ServeHTTP mode reads the request message before the interceptor
 // chain runs, so a client that sends HEADERS and then nothing holds a handler
@@ -44,7 +45,7 @@ func withFirstMessageDeadline(next http.Handler, d time.Duration) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		body := &firstReadClears{ReadCloser: r.Body, clear: func() { _ = rc.SetReadDeadline(time.Time{}) }}
+		body := &firstMessageBody{ReadCloser: r.Body, clear: func() { _ = rc.SetReadDeadline(time.Time{}) }}
 		r.Body = body
 		// Clear on exit too: a handler that returns without reading (an
 		// unknown method, a rejected content-type) must not leave the timer
@@ -54,27 +55,42 @@ func withFirstMessageDeadline(next http.Handler, d time.Duration) http.Handler {
 	})
 }
 
-// firstReadClears is a request body that runs clear once, after the first
-// Read that returns data.
-type firstReadClears struct {
+// firstMessageBody tracks the first gRPC envelope across arbitrary reads.
+// Only grpc-go's reader touches the counters. Handler exit can race with
+// that reader, so both paths clear the deadline through the same Once.
+type firstMessageBody struct {
 	io.ReadCloser
-	clear   func()
-	cleared atomic.Bool
+	clear     func()
+	once      sync.Once
+	header    [5]byte
+	filled    int
+	remaining int64
 }
 
-func (b *firstReadClears) Read(p []byte) (int, error) {
+func (b *firstMessageBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	if n > 0 {
+	data := p[:n]
+	if b.filled < len(b.header) {
+		copied := copy(b.header[b.filled:], data)
+		b.filled += copied
+		if b.filled < len(b.header) {
+			return n, err
+		}
+		// The compression flag precedes the on-wire length. Never allocate
+		// from this untrusted length or buffer payload bytes.
+		b.remaining = int64(binary.BigEndian.Uint32(b.header[1:]))
+		data = data[copied:]
+	} else if b.remaining <= 0 {
+		return n, err
+	}
+	b.remaining -= int64(len(data))
+	if b.remaining <= 0 {
 		b.clearOnce()
 	}
 	return n, err
 }
 
-func (b *firstReadClears) clearOnce() {
-	if b.cleared.CompareAndSwap(false, true) {
-		b.clear()
-	}
-}
+func (b *firstMessageBody) clearOnce() { b.once.Do(b.clear) }
 
 // newMux builds the single-port dispatch handler (without the h2c wrapper, so
 // it is unit-testable). Decision order, cheapest checks first:

@@ -44,6 +44,7 @@ type KeySet struct {
 	fetch func(context.Context) (map[string]crypto.PublicKey, error) // nil: static set
 
 	mu          sync.Mutex
+	refreshing  chan struct{} // closed after the in-flight lookup refresh finishes
 	keys        map[string]crypto.PublicKey
 	fetchedAt   time.Time // last successful fetch
 	attemptedAt time.Time // last fetch attempt, successful or not
@@ -129,11 +130,8 @@ func (ks *KeySet) fetchAndSwap(ctx context.Context) error {
 	return nil
 }
 
-// key resolves kid, refreshing the set first when the kid is unknown or the
-// set is stale, subject to the refresh gap. While a refresh is in flight other
-// callers are served from the current set: the gap is claimed under the lock
-// before the fetch starts, so a burst of unknown kids costs one fetch, and a
-// known kid never waits on the network.
+// key serves cached hits during a refresh. Misses share the pending fetch
+// before applying the refresh gap, so concurrent rotations see the new set.
 func (ks *KeySet) key(ctx context.Context, kid string) (crypto.PublicKey, bool) {
 	ks.mu.Lock()
 	k, ok := ks.lookup(kid)
@@ -141,15 +139,38 @@ func (ks *KeySet) key(ctx context.Context, kid string) (crypto.PublicKey, bool) 
 		ks.mu.Unlock()
 		return k, ok
 	}
+	if done := ks.refreshing; done != nil {
+		ks.mu.Unlock()
+		if ok {
+			return k, true
+		}
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-done:
+			ks.mu.Lock()
+			defer ks.mu.Unlock()
+			return ks.lookup(kid)
+		}
+	}
 	now := time.Now()
 	stale := now.Sub(ks.fetchedAt) >= jwksRefreshInterval
 	if (ok && !stale) || now.Sub(ks.attemptedAt) < jwksMinRefreshGap {
 		ks.mu.Unlock()
 		return k, ok
 	}
-	ks.attemptedAt = now // claim the gap before releasing the lock
+	ks.attemptedAt = now
+	ks.refreshing = make(chan struct{})
 	ks.mu.Unlock()
 
+	// Even if the caller recovers a panic in the transport, no waiter
+	// should be left blocked on this refresh.
+	defer func() {
+		ks.mu.Lock()
+		close(ks.refreshing)
+		ks.refreshing = nil
+		ks.mu.Unlock()
+	}()
 	if err := ks.fetchAndSwap(ctx); err != nil {
 		return k, ok
 	}
