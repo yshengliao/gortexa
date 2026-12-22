@@ -144,6 +144,7 @@ jobs:
       - name: go.mod and go.sum are tidy
         run: |
           go mod tidy -diff
+          if [ -f internal/resp/redistest/go.mod ]; then go -C internal/resp/redistest mod tidy -diff; fi
           if [ -d api ]; then go -C api mod tidy -diff; fi
 
       # go.mod must carry no replace directive. `go install .../cmd/gortexa@<version>`

@@ -40,6 +40,10 @@ GO
     fi
     in_graph=no
     if grep -q '^github.com/alicebob/miniredis/' modules; then in_graph=yes; fi
+    if [[ $version == candidate && $in_graph == yes ]]; then
+      echo "Unexpected miniredis dependency in $pkg" >&2
+      exit 1
+    fi
     printf '| %s | %s | %d | %d | %d | %s |\n' "$version" "$pkg" "$(wc -l < modules)" "$(wc -l < packages)" "$(wc -c < app)" "$in_graph"
   done
 done

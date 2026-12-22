@@ -90,10 +90,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: Check for incompatible public APIs
+        env:
+          BASELINE: ${{ needs.checkpoint.outputs.baseline }}
+        run: bash .github/scripts/acceptance-api.sh "$BASELINE"
       - name: Check minimal consumer dependency graphs and linked modules
         env:
           BASELINE: ${{ needs.checkpoint.outputs.baseline }}

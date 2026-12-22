@@ -209,7 +209,7 @@ new CLI in a separate directory and check its version before migration.
 
 ```sh
 cli_dir=$(mktemp -d)
-GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.5
+GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.6
 export PATH="$cli_dir:$PATH"
 gortexa version
 ```
@@ -218,7 +218,7 @@ gortexa version
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.29.5` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa upgrade --dry-run --to v0.29.6` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
 | `gortexa migrate --dry-run` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
 | `gortexa check` | Check tidy diffs, vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
@@ -231,14 +231,14 @@ files outside the module if you do not use version control. The two files are
 published separately. If an upgrade is interrupted, restore both from the
 same revision before retrying. Rebuild and test with your deployment tags.
 
-For a new service, `gortexa create shop --framework-version v0.29.5` opts into
+For a new service, `gortexa create shop --framework-version v0.29.6` opts into
 the published module. Plain `create` keeps the embedded framework. For an
 existing scaffold, use a clean Git checkout and the full ID of a trusted,
 unmodified scaffold commit. Keep the original checkout for rollback.
 
 ```sh
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.5 --dry-run
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.5 --out ../shop-next
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.6 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.6 --out ../shop-next
 (cd ../shop-next && gortexa check)
 ```
 
@@ -495,9 +495,8 @@ token，即使尚未過期。程式可透過上述兩種建構函式傳入 `auth
 
 ## Plan for v0.29.x
 
-The remaining work before 1.0 is planned on the v0.29.x line. These targets
-describe proposed scope. Use the [changelog](CHANGELOG.md) to check what has
-shipped. Keep extensions opt-in and preserve existing consumer behaviour
+Each v0.29.x release has its own acceptance checks. See the
+[changelog](CHANGELOG.md) for shipped changes. Keep extensions opt-in and preserve existing consumer behaviour
 throughout the patch series.
 
 | Target | Work | Acceptance evidence |
@@ -715,6 +714,32 @@ dedicated loopback fixture with a narrowly scoped database pattern, role
 and major version. Identity checks cannot distinguish two identical local
 clusters, so keep production credentials and forwarded ports out of tests.
 
+### Proposed API freeze at v0.29.6
+
+Treat the public root-module Go API, command names, configuration keys,
+error envelopes and signed request format as stable from this checkpoint
+until 1.0. Keep additions opt-in. A security fix that changes behaviour
+needs a migration note, a regression test and a rollback procedure.
+Compare exported Go APIs with the preceding version using
+`bash .github/scripts/acceptance-api.sh <previous-tag>`. This checks type
+compatibility only. Rehearse application upgrades and rollback separately.
+The independently tagged `api/` module keeps its own release process.
+
+For a module consumer, save the original module files and binary first.
+Run `gortexa upgrade --dry-run --to <published-tag>`, review the diff, then
+upgrade in a clean checkout and run the service tests. Restore the previous
+module files and binary to roll back. For copied layouts, use a separate
+migration output directory. Review any framework forks by hand and keep
+the original tree until custom code and generated APIs have passed.
+Reverting a binary does not reverse schema changes or external effects.
+Keep migrations backward compatible and drain new workers before rollback.
+
+The Redis emulator suite now lives in `internal/resp/redistest`, with a
+local replacement pointing to the checkout. The root module has no
+replacement. Use `make test` or `gortexa check` to run both suites. A bare
+`go test ./...` stops at nested module boundaries. Use `make vuln` for
+the pinned scanner, including the test module, API and tool dependencies.
+
 ### Release acceptance
 
 Each v0.29.x tag is a separate checkpoint. Keep the previous release available
@@ -734,8 +759,8 @@ stops the comparison. The workflow never publishes tags.
 A separate job builds minimal kernel, observability and HTTP middleware
 consumers. It reports module counts, compiled package counts and stripped
 binary sizes for both revisions. It fails if miniredis, NATS or the framework
-MCP package enters one of these runtime dependency trees. A module may still
-appear in the module graph through a test dependency. These synthetic binaries
+MCP package enters one of these runtime dependency trees. From v0.29.6,
+miniredis must also be absent from all three consumer module graphs. These synthetic binaries
 keep one exported function reachable and measure dependency cost only.
 
 ## Performance

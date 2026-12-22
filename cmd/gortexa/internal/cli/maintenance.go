@@ -104,6 +104,8 @@ func newConfigCmd() *cobra.Command {
 	return parent
 }
 
+const redisTests = "internal/resp/redistest"
+
 func newCheckCmd() *cobra.Command {
 	var integration, audit bool
 	c := projectCommand("check", "Check module hygiene, vet and run race tests", func(cmd *cobra.Command, root, _ string) error {
@@ -111,10 +113,16 @@ func newCheckCmd() *cobra.Command {
 		if integration {
 			tests = append(tests, "-tags=integration")
 		}
-		for _, args := range [][]string{{"mod", "tidy", "-diff"}, {"vet", "./..."}, append(tests, "./...")} {
-			cmd.PrintErrln("go", strings.Join(args, " "))
-			if err := task(cmd, root, cmd.OutOrStdout(), "go", args...); err != nil {
-				return err
+		dirs := []string{root}
+		if fileExists(filepath.Join(root, redisTests, "go.mod")) {
+			dirs = append(dirs, filepath.Join(root, redisTests))
+		}
+		for _, dir := range dirs {
+			for _, args := range [][]string{{"mod", "tidy", "-diff"}, {"vet", "./..."}, append(tests, "./...")} {
+				cmd.PrintErrln("go", strings.Join(args, " "))
+				if err := task(cmd, dir, cmd.OutOrStdout(), "go", args...); err != nil {
+					return err
+				}
 			}
 		}
 		if audit {
@@ -147,10 +155,19 @@ func runAudit(cmd *cobra.Command, root string, integration bool, scan string) er
 		args = append(args, "-tags=integration", "-test")
 	}
 	args = append(args, "./...")
-	if fileExists(filepath.Join(root, "tools", "go.mod")) {
-		return task(cmd, root, cmd.OutOrStdout(), "go", append([]string{"-C", "tools", "tool", "govulncheck", "-C", root}, args...)...)
+	run := func(dir string) error {
+		if fileExists(filepath.Join(root, "tools", "go.mod")) {
+			return task(cmd, root, cmd.OutOrStdout(), "go", append([]string{"-C", "tools", "tool", "govulncheck", "-C", dir}, args...)...)
+		}
+		return task(cmd, dir, cmd.OutOrStdout(), "govulncheck", args...)
 	}
-	return task(cmd, root, cmd.OutOrStdout(), "govulncheck", args...)
+	if err := run(root); err != nil {
+		return err
+	}
+	if integration && fileExists(filepath.Join(root, redisTests, "go.mod")) {
+		return run(filepath.Join(root, redisTests))
+	}
+	return nil
 }
 
 func newOutdatedCmd() *cobra.Command {
@@ -158,7 +175,7 @@ func newOutdatedCmd() *cobra.Command {
 	c := projectCommand("outdated", "List available Go dependency updates", func(cmd *cobra.Command, root, _ string) error {
 		dirs := []string{root}
 		if all {
-			for _, sub := range []string{"api", "tools"} {
+			for _, sub := range []string{"api", "tools", redisTests} {
 				if fileExists(filepath.Join(root, sub, "go.mod")) {
 					dirs = append(dirs, filepath.Join(root, sub))
 				}
@@ -180,7 +197,7 @@ func newOutdatedCmd() *cobra.Command {
 		}
 		return nil
 	})
-	c.Flags().BoolVar(&all, "all-modules", false, "also check api and tools modules if present")
+	c.Flags().BoolVar(&all, "all-modules", false, "also check api, tools and Redis test modules if present")
 	c.Flags().BoolVar(&jsonOutput, "json", false, "stream Go module JSON including unchanged modules")
 	return c
 }

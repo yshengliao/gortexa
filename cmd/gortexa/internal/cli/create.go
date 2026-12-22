@@ -202,6 +202,9 @@ func rewriteModulePath(root, oldMod, newMod string) error {
 	// delimiter: a path element continuing past a dot is rare, while the path
 	// ending a sentence in prose is not. The trailing character is captured so
 	// it survives the substitution.
+	// The nested Redis test module locally requires the checkout. Go also
+	// validates the major version of requirements with a local replacement.
+	major := regexp.MustCompile(`/(v(?:[2-9]|[1-9][0-9]+))$`).FindStringSubmatch(newMod)
 	apiRe := regexp.MustCompile(regexp.QuoteMeta(apiMod) + `([^A-Za-z0-9_-]|$)`)
 	return rewriteTextFiles(root, func(s string) string {
 		if !strings.Contains(s, oldMod) {
@@ -220,6 +223,9 @@ func rewriteModulePath(root, oldMod, newMod string) error {
 		urlMask, apiMask := mask+"A", mask+"B"
 		s = strings.ReplaceAll(s, "https://"+oldMod, urlMask)
 		s = apiRe.ReplaceAllString(s, apiMask+"${1}")
+		if len(major) > 0 && strings.HasPrefix(s, "module "+oldMod+"/"+redisTests+"\n") {
+			s = strings.Replace(s, oldMod+" v0.0.0\n", oldMod+" "+major[1]+".0.0\n", 1)
+		}
 		s = strings.ReplaceAll(s, oldMod, newMod)
 		s = strings.ReplaceAll(s, apiMask, apiMod)
 		s = strings.ReplaceAll(s, urlMask, "https://"+oldMod)

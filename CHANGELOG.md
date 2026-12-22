@@ -11,6 +11,17 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.29.6] - 2026-12-22
+
+### Changed
+
+- Keep miniredis and its Lua dependency in a local Redis test module.
+  Run `make test` for the complete suite. A root-only `go test ./...`
+  no longer includes the Redis emulator tests.
+- Compare public Go APIs against the preceding checkpoint and retain
+  customisation and rollback tests before the proposed pre-1.0 freeze.
+- Run vulnerability checks with the scanner pinned in the tools module.
+
 ## [0.29.5] - 2026-12-22
 
 ### Added
@@ -504,7 +515,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.5...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.6...HEAD
+[0.29.6]: https://github.com/yshengliao/gortexa/compare/v0.29.5...v0.29.6
 [0.29.5]: https://github.com/yshengliao/gortexa/compare/v0.29.4...v0.29.5
 [0.29.4]: https://github.com/yshengliao/gortexa/compare/v0.29.3...v0.29.4
 [0.29.3]: https://github.com/yshengliao/gortexa/compare/v0.29.2...v0.29.3
