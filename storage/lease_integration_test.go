@@ -19,9 +19,14 @@ import (
 
 func leasePool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("PGBOUNCER_DSN")
+	return fixturePool(t, "PGBOUNCER_DSN")
+}
+
+func fixturePool(t *testing.T, source string) *pgxpool.Pool {
+	t.Helper()
+	dsn := os.Getenv(source)
 	if dsn == "" {
-		t.Skip("set PGBOUNCER_DSN for the isolated PostgreSQL 18 test stack")
+		t.Skipf("set %s for the isolated PostgreSQL 18 test stack", source)
 	}
 	cfg, err := storage.BuildPoolConfig(config.DBConfig{DSN: config.Secret(dsn), MaxConns: 4}, nil)
 	if err != nil || cfg.ConnConfig.Host != "127.0.0.1" || len(cfg.ConnConfig.Fallbacks) != 0 || cfg.ConnConfig.Database != "gortexa" || cfg.ConnConfig.User != "postgres" {

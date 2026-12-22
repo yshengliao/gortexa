@@ -160,6 +160,9 @@ import (
     "example.org/shop/httpmw/idempotency"
     "example.org/shop/httpmw/idempotency/pgstore"
     "example.org/shop/httpmw/other"
+    "example.org/shop/storage/pghealth"
+    "example.org/shop/storage/pglock"
+    "example.org/shop/storage/pglocklocal"
 )
 // example.org/shop/kernel
 const path = "example.org/shop/kernel"
@@ -172,7 +175,8 @@ const path = "example.org/shop/kernel"
 		t.Fatal(err)
 	}
 	for _, s := range []string{`k "` + layoutModule + `/kernel"`, layoutModule + "/api/gen/gortexa/ai/v1", mod + "/kerneltools",
-		layoutModule + "/httpmw/signature", layoutModule + "/httpmw/idempotency\"", layoutModule + "/httpmw/idempotency/pgstore", mod + "/httpmw/other", "// " + mod + "/kernel", `const path = "example.org/shop/kernel"`} {
+		layoutModule + "/httpmw/signature", layoutModule + "/httpmw/idempotency\"", layoutModule + "/httpmw/idempotency/pgstore", mod + "/httpmw/other",
+		layoutModule + "/storage/pghealth", layoutModule + "/storage/pglock", mod + "/storage/pglocklocal", "// " + mod + "/kernel", `const path = "example.org/shop/kernel"`} {
 		if !bytes.Contains(got, []byte(s)) {
 			t.Fatalf("lost %s in %s", s, got)
 		}

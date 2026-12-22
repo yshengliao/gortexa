@@ -27,6 +27,11 @@ The next release targets v0.29.0. The remaining pre-1.0 work is planned on the v
 - Migrate imports of these three subpackages explicitly, preserving other
   application import paths.
 
+### Planned for v0.29.3 (separate candidate)
+
+- Worker heartbeat readiness, optional PostgreSQL writer and saturation
+  probes, transaction advisory locks and shared work on dedicated sessions.
+
 ### Added
 
 - The development CLI adds `update`, `outdated`, `upgrade`, `migrate`,

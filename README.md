@@ -586,6 +586,36 @@ idempotency key in the transaction that applies the change and reconcile
 unknown provider outcomes before sending anything again. For rollback,
 stop new commands, drain handlers and preserve both domain and replay records.
 
+### Readiness and coordination in the v0.29.3 working tree
+
+Register `health.Workers.Readiness` with the application's health registry.
+Register each required or optional loop once and call `Beat` after a
+successful poll, including empty polls. Call `Stop` when the loop exits.
+A required worker fails readiness until its first success, after its maximum
+age, or on stop. Optional workers remain visible in `Snapshot`. Public probe
+responses share a one-second cache. Liveness is independent.
+
+For PostgreSQL, register the check from `storage/pghealth.Readiness`. Bound
+the whole check with `Timeout`. Set `RequireWriter` to reject recovery and
+read-only sessions. At the configured acquired-connection ratio, a successful
+probe reports degraded. A failed acquisition or statement reports unhealthy.
+The probe cannot predict which server a later transaction will use.
+
+- Use `storage/pglock.RunTx` for database-only work with PgBouncer transaction
+  pooling. A busy lock returns `false, nil`. Commit or rollback releases it.
+- For work spanning transactions, share one `pglock.SessionGroup` per
+  dedicated, session-affine pool. Set `SessionAffinity` only after verifying
+  the connection mode. [PgBouncer transaction pooling](https://www.pgbouncer.org/features.html)
+  cannot support this mode. Keep the work timeout longer than the check interval.
+- `TryRun` shares one result per namespaced key. Caller cancellation stops
+  waiting and leaves the shared work running. Honour the callback context.
+  A connection failure cancels the callback and an uncertain unlock discards
+  the session. Detection is periodic. Fence durable writes and keep external
+  effects idempotent even when using advisory locks.
+
+Before rollback, drain workers and confirm all lock-owning sessions have
+ended. Keep existing readiness checks until the replacement has been tested.
+
 ### Release acceptance
 
 Each v0.29.x tag is a separate checkpoint. Keep the previous release available

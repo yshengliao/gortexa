@@ -20,6 +20,13 @@ import (
 // remains the source of truth for any local changes to these copied packages.
 var runtimeDirs = []string{"apperr", "auth", "cache", "client", "config", "health", "httpcompat", "httpmw", "interceptor", "kernel", "mcp", "mq", "observability", "storage", "testutil"}
 
+// Rewrite only package paths shipped by the framework. Matching all
+// descendants would redirect application-defined imports to the upstream module.
+var runtimeSubpackages = []string{
+	"httpmw/signature", "httpmw/idempotency", "httpmw/idempotency/pgstore",
+	"storage/pghealth", "storage/pglock",
+}
+
 var runtimeInternals = []string{"internal/clientip/", "internal/httplimits/", "internal/requestid/", "internal/resp/", "internal/spanattr/"}
 
 func newMigrateCmd() *cobra.Command {
@@ -276,8 +283,7 @@ func moduleImports(data []byte, module string) ([]byte, error) {
 		}
 		if sub == "gen/gortexa/ai/v1" {
 			sub = "api/" + sub
-		} else if !slices.Contains(runtimeDirs, sub) && sub != "httpmw/signature" &&
-			sub != "httpmw/idempotency" && sub != "httpmw/idempotency/pgstore" {
+		} else if !slices.Contains(runtimeDirs, sub) && !slices.Contains(runtimeSubpackages, sub) {
 			continue
 		}
 		changed = true
