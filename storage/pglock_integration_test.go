@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"sync"
 	"testing"
 	"time"
@@ -181,5 +183,37 @@ func TestSessionLockLost(t *testing.T) {
 				t.Fatal("fresh lock unavailable", err)
 			}
 		})
+	}
+}
+
+func TestSessionLockAcrossProcesses(t *testing.T) {
+	pool := fixturePool(t, "POSTGRES_TEST_DSN")
+	group, err := pglock.NewSessionGroup(pool, pglock.Options{SessionAffinity: true, WorkTimeout: 20 * time.Second, CheckInterval: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	const flag = "GORTEXA_TEST_LOCK_CHILD"
+	key := pglock.LockKey{Namespace: "integration", Name: os.Getenv(flag)}
+	if key.Name != "" {
+		ran, e := group.TryRun(ctx, key, func(context.Context) error { return errors.New("duplicate execution") })
+		if ran || e != nil {
+			t.Fatal("child obtained a busy lock or could not contact database")
+		}
+		return
+	}
+	key.Name = fmt.Sprintf("pid-%d", os.Getpid())
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran, err := group.TryRun(ctx, key, func(work context.Context) error {
+		child := exec.CommandContext(work, exe, "-test.run=^TestSessionLockAcrossProcesses$", "-test.count=1")
+		child.Env = append(os.Environ(), flag+"="+key.Name)
+		return child.Run()
+	})
+	if !ran || err != nil {
+		t.Fatal("cross-process lock failed", err)
 	}
 }

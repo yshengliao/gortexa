@@ -616,6 +616,29 @@ The probe cannot predict which server a later transaction will use.
 Before rollback, drain workers and confirm all lock-owning sessions have
 ended. Keep existing readiness checks until the replacement has been tested.
 
+### Application configuration in the v0.29.3 working tree
+
+Use [config/envload](config/envload/example_test.go) for application-owned
+structs. The existing framework loader is unchanged. Tag scalar fields with
+`env`, nest with `__` by default and choose the exact prefix, including its
+delimiter, with `WithPrefix`. The default prefix is empty. Configure aliases
+with their exact case and fully qualified destination keys.
+
+A canonical key takes precedence over aliases in declaration order, then
+the field default. Split aliases are atomic groups. A partial canonical
+group or mixed source fails the whole load. Malformed aliases return a
+`ParseError` naming the alias. Assign credential fields the type `config.Secret`
+and tag them `credential:"true"`. Keep defaults free of credentials.
+
+After all overrides, call `config.FingerprintOf(app, label, report.Overrides())`.
+The hash covers effective exported values only. It excludes the label,
+source names and credential values. Use `config.ExcludePaths("Server.Addr")`
+for instance-specific Go fields. If operators must compare secret rotation,
+supply `config.DigestCredentials` with an independent random key of at least
+32 bytes held by every compared instance. Keep keys and values out of logs.
+Store the previous settings separately for rollback. A fingerprint cannot
+restore a configuration or prove an instance is authorised.
+
 ### Release acceptance
 
 Each v0.29.x tag is a separate checkpoint. Keep the previous release available

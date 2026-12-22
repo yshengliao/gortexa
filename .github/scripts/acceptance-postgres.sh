@@ -6,7 +6,11 @@ name="gortexa-role-$$"
 network=$(docker network create "$name")
 primary=
 standby=
+barrier=$(mktemp -d)
+paused=
 cleanup() {
+  if [[ -n "$paused" ]]; then docker unpause "$standby" >/dev/null || true; fi
+  rm -rf -- "$barrier"
   if [[ -n "$standby" ]]; then docker stop -t 3 "$standby" >/dev/null || true; fi
   if [[ -n "$primary" ]]; then docker stop -t 3 "$primary" >/dev/null || true; fi
   docker network rm "$network" >/dev/null
@@ -44,3 +48,30 @@ docker stop -t 4 "$primary" >/dev/null
 primary=
 docker exec -u postgres "$standby" sh -ec 'pg_ctl promote -w -t 15 -D "$PGDATA"'
 check "$standby" writer
+
+# Probe an established connection while the promoted instance cannot reply.
+wait_for() {
+  for _ in {1..600}; do
+    if [[ -f "$barrier/$1" ]]; then return 0; fi
+    if ! kill -0 "$test_pid" 2>/dev/null; then break; fi
+    sleep 0.1
+  done
+  echo "Timed out waiting for $1" >&2
+  return 1
+}
+db=$(docker port "$standby" 5432/tcp)
+[[ $db = 127.0.0.1:* ]]
+POSTGRES_ROLE_TEST_DSN="postgres://postgres@$db/gortexa?sslmode=disable" GORTEXA_PROBE_BARRIER="$barrier" CI=true make -s -f Makefile -f - gate <<'MAKE' &
+gate:
+	go test -race -count=1 -tags integration -run '^TestStalledReadinessQuery$$' -v ./storage
+MAKE
+test_pid=$!
+wait_for ready
+paused=yes
+docker pause "$standby" >/dev/null
+touch "$barrier/paused"
+wait_for finished
+docker unpause "$standby" >/dev/null
+paused=
+touch "$barrier/resumed"
+wait "$test_pid"

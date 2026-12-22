@@ -5,9 +5,13 @@ package storage_test
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/yshengliao/gortexa/health"
 	"github.com/yshengliao/gortexa/storage/pghealth"
@@ -112,4 +116,65 @@ func TestPostgreSQLServerRole(t *testing.T) {
 			t.Fatal("unexpected probe for role", want, require)
 		}
 	}
+}
+
+type queryTrace struct{ started atomic.Bool }
+
+func (tr *queryTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(d.SQL, "pg_is_in_recovery()") {
+		tr.started.Store(true)
+	}
+	return ctx
+}
+func (*queryTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// The role acceptance script owns the disposable container and the barriers.
+// Warm a single connection before pausing the server. No acquisition ping
+// should obscure whether the readiness SQL itself ran into its deadline.
+func TestStalledReadinessQuery(t *testing.T) {
+	gate := os.Getenv("GORTEXA_PROBE_BARRIER")
+	if gate == "" {
+		t.Skip("use acceptance-postgres.sh")
+	}
+	syncWithScript := func(send, wait string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(gate, send), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(filepath.Join(gate, wait)); err == nil {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("missing %s signal", wait)
+	}
+	cfg := fixturePool(t, "POSTGRES_ROLE_TEST_DSN").Config()
+	cfg.MaxConns = 1
+	cfg.ShouldPing = func(context.Context, pgxpool.ShouldPingParams) bool { return false }
+	tr := new(queryTrace)
+	cfg.ConnConfig.Tracer = tr
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal("fixture pool unavailable")
+	}
+	defer pool.Close()
+	probe, err := pghealth.Readiness(pool, pghealth.Options{Timeout: 250 * time.Millisecond, RequireWriter: true})
+	if err != nil || probe(t.Context()) != health.Healthy {
+		t.Fatal("warm-up failed")
+	}
+	tr.started.Store(false)
+	syncWithScript("ready", "paused")
+	start := time.Now()
+	got := probe(t.Context())
+	elapsed := time.Since(start)
+	syncWithScript("finished", "resumed")
+	if !tr.started.Load() || got != health.Unhealthy || elapsed < 225*time.Millisecond || elapsed > 2*time.Second {
+		t.Fatalf("query started=%t, status=%v, elapsed=%v", tr.started.Load(), got, elapsed)
+	}
+	if pool.Stat().AcquiredConns() != 0 || probe(t.Context()) != health.Healthy {
+		t.Fatal("no recovery after query timeout")
+	}
+	t.Logf("blocked SQL cancelled in %s, pool recovered", elapsed)
 }

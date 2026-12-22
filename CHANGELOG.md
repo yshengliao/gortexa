@@ -31,6 +31,9 @@ The next release targets v0.29.0. The remaining pre-1.0 work is planned on the v
 
 - Worker heartbeat readiness, optional PostgreSQL writer and saturation
   probes, transaction advisory locks and shared work on dedicated sessions.
+- Application environment loading with exact aliases, atomic groups and
+  value-free source reports. Effective configuration fingerprints exclude
+  credentials unless a comparison key is explicitly supplied.
 
 ### Added
 
