@@ -80,6 +80,25 @@ jobs:
           PREVIOUS: ${{ needs.checkpoint.outputs.baseline }}
         run: bash .github/scripts/acceptance-consumer.sh "$VERSION" "$PREVIOUS"
 
+  modules:
+    needs: checkpoint
+    name: ${{ needs.checkpoint.outputs.target }} consumer dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Check minimal consumer dependency graphs and linked modules
+        env:
+          BASELINE: ${{ needs.checkpoint.outputs.baseline }}
+        run: |
+          echo "### Consumer footprints at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          bash .github/scripts/acceptance-modules.sh "$BASELINE" >> "$GITHUB_STEP_SUMMARY"
+
   benchmarks:
     if: github.event_name != 'pull_request'
     needs: checkpoint
