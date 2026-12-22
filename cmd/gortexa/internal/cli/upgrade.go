@@ -202,7 +202,17 @@ func checkConsumer(cmd *cobra.Command, root string) error {
 			}
 		}
 	}
-	if isGitToplevel(root) {
+	// A consumer can be nested in a monorepo. Check from the module
+	// directory so the pathspec never includes an unrelated sibling.
+	for dir := root; ; dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); os.IsNotExist(err) {
+			if filepath.Dir(dir) == dir {
+				return nil
+			}
+			continue
+		} else if err != nil {
+			return fmt.Errorf("locate consumer worktree: %w", err)
+		}
 		var status bytes.Buffer
 		if err := task(cmd, root, &status, "git", "status", "--porcelain=v1", "--", "go.mod", "go.sum"); err != nil {
 			return err
@@ -210,8 +220,8 @@ func checkConsumer(cmd *cobra.Command, root string) error {
 		if status.Len() != 0 {
 			return errors.New("go.mod or go.sum has local changes; preserve them before upgrading")
 		}
+		return nil
 	}
-	return nil
 }
 
 // A build may succeed even if tidy drops a dependency used by an external
