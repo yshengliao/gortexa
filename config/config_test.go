@@ -193,3 +193,73 @@ func TestAuthIATConfigDefaultsEnvAndValidation(t *testing.T) {
 		t.Fatal("Validate() accepted negative auth.max_token_age")
 	}
 }
+
+func TestServerGovernanceConfigDefaultsEnvAndValidation(t *testing.T) {
+	def := config.MustBuild(config.WithEnviron(func() []string {
+		return []string{"GORTEXA_AUTH__JWT_SECRET=" + validSecret}
+	}))
+	if def.Server.RateLimit.RPS != 200 || def.Server.RateLimit.Burst != 100 || def.Server.RateLimit.TTL != 10*time.Minute || def.Server.RateLimit.MaxEntries != 0 {
+		t.Fatalf("unexpected rate_limit defaults: %+v", def.Server.RateLimit)
+	}
+	if def.Server.CircuitBreaker.MaxFailures != 5 || def.Server.CircuitBreaker.OpenInterval != 10*time.Second || def.Server.CircuitBreaker.HalfOpenMax != 2 {
+		t.Fatalf("unexpected circuit_breaker defaults: %+v", def.Server.CircuitBreaker)
+	}
+	if def.Server.LoadShedding.MaxInflight != 1024 {
+		t.Fatalf("unexpected load_shedding defaults: %+v", def.Server.LoadShedding)
+	}
+
+	custom := config.MustBuild(config.WithEnviron(func() []string {
+		return []string{
+			"GORTEXA_AUTH__JWT_SECRET=" + validSecret,
+			"GORTEXA_SERVER__RATE_LIMIT__RPS=0",
+			"GORTEXA_SERVER__RATE_LIMIT__BURST=50",
+			"GORTEXA_SERVER__RATE_LIMIT__TTL=5m",
+			"GORTEXA_SERVER__RATE_LIMIT__MAX_ENTRIES=2000",
+			"GORTEXA_SERVER__CIRCUIT_BREAKER__MAX_FAILURES=0",
+			"GORTEXA_SERVER__CIRCUIT_BREAKER__OPEN_INTERVAL=30s",
+			"GORTEXA_SERVER__CIRCUIT_BREAKER__HALF_OPEN_MAX=4",
+			"GORTEXA_SERVER__LOAD_SHEDDING__MAX_INFLIGHT=512",
+		}
+	}))
+	if custom.Server.RateLimit.RPS != 0 || custom.Server.RateLimit.Burst != 50 || custom.Server.RateLimit.TTL != 5*time.Minute || custom.Server.RateLimit.MaxEntries != 2000 {
+		t.Fatalf("unexpected custom rate_limit: %+v", custom.Server.RateLimit)
+	}
+	if custom.Server.CircuitBreaker.MaxFailures != 0 || custom.Server.CircuitBreaker.OpenInterval != 30*time.Second || custom.Server.CircuitBreaker.HalfOpenMax != 4 {
+		t.Fatalf("unexpected custom circuit_breaker: %+v", custom.Server.CircuitBreaker)
+	}
+	if custom.Server.LoadShedding.MaxInflight != 512 {
+		t.Fatalf("unexpected custom load_shedding: %+v", custom.Server.LoadShedding)
+	}
+
+	for _, env := range [][]string{
+		{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_SERVER__RATE_LIMIT__RPS=-1"},
+		{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_SERVER__RATE_LIMIT__RPS=NaN"},
+		{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_SERVER__RATE_LIMIT__BURST=-1"},
+		{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_SERVER__RATE_LIMIT__TTL=-1s"},
+		{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_SERVER__RATE_LIMIT__MAX_ENTRIES=-1"},
+		{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_SERVER__CIRCUIT_BREAKER__MAX_FAILURES=-1"},
+		{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_SERVER__CIRCUIT_BREAKER__OPEN_INTERVAL=-1s"},
+		{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_SERVER__CIRCUIT_BREAKER__HALF_OPEN_MAX=-1"},
+		{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_SERVER__LOAD_SHEDDING__MAX_INFLIGHT=-1"},
+	} {
+		c, err := config.BuildUnvalidated(config.WithEnviron(func() []string { return env }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Validate(); err == nil {
+			t.Fatalf("Validate() accepted invalid governance config %v", env)
+		}
+	}
+}
+
+func TestGovernanceRequiresExplicitZero(t *testing.T) {
+	for _, line := range []string{"rate_limit: {rps: false}", "circuit_breaker: {max_failures: 0.5}", "load_shedding: {max_inflight: null}"} {
+		path := writeFile(t, "config.yaml", "server:\n  "+line+"\n")
+		if _, err := config.BuildUnvalidated(config.WithConfigFile(path), config.WithEnviron(func() []string { return nil })); err == nil {
+			t.Errorf("accepted %s", line)
+		}
+	}
+	if _, err := config.BuildUnvalidated(config.WithEnviron(func() []string { return []string{"GORTEXA_SERVER__RATE_LIMIT__RPS="} })); err == nil {
+		t.Error("accepted empty RPS")
+	}
+}

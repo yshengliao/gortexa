@@ -64,16 +64,33 @@ func authSkip(reflection bool) func(method string) bool {
 	}
 }
 
+func rateLimitConfig(c config.RateLimitConfig) interceptor.RateLimitConfig {
+	return interceptor.RateLimitConfig{
+		RPS:        c.RPS,
+		Burst:      c.Burst,
+		TTL:        c.TTL,
+		MaxEntries: c.MaxEntries,
+	}
+}
+
+func circuitBreakerConfig(c config.CircuitBreakerConfig) interceptor.CBConfig {
+	return interceptor.CBConfig{
+		MaxFailures:  c.MaxFailures,
+		OpenInterval: c.OpenInterval,
+		HalfOpenMax:  c.HalfOpenMax,
+	}
+}
+
 // loadSheddingConfig builds the inflight-budget exemptions for run(). Health
 // is always exempt, and reflection joins it under the same flag as authSkip:
 // a stream holds its inflight slot for its entire lifetime, so a stream
 // exempted from auth but still counted against the budget would let an
 // unauthenticated client pin it with idle reflection streams — the same
 // hazard class the health exemption above already closes for Health.Watch.
-func loadSheddingConfig(reflection bool) interceptor.LoadSheddingConfig {
+func loadSheddingConfig(c config.ServerConfig) interceptor.LoadSheddingConfig {
 	return interceptor.LoadSheddingConfig{
-		MaxInflight: 1024,
-		Skip:        authSkip(reflection),
+		MaxInflight: c.LoadShedding.MaxInflight,
+		Skip:        authSkip(c.Reflection),
 	}
 }
 
@@ -120,6 +137,10 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	return runWithConfig(ctx, cfg)
+}
+
+func runWithConfig(ctx context.Context, cfg *config.Config) error {
 	log, logShutdown, err := observability.SetupLogs(ctx, cfg.Log, cfg.Observ)
 	if err != nil {
 		return fmt.Errorf("setup logs: %w", err)
@@ -133,10 +154,10 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("setup metrics: %w", err)
 	}
-	// If run() returns before app.Run takes over lifecycle, flush the telemetry
-	// providers here so a startup failure after observability setup still exports
-	// buffered spans/metrics/logs. Once the app starts, its shutdown hooks own
-	// this, so the guard below skips the double-flush.
+	// If runWithConfig returns before app.Run takes over lifecycle, flush the
+	// telemetry providers here so a startup failure after observability setup
+	// still exports buffered spans/metrics/logs. Once the app starts, its
+	// shutdown hooks own this, so the guard below skips the double-flush.
 	appStarted := false
 	defer func() {
 		if appStarted {
@@ -165,12 +186,21 @@ func run() error {
 		Verifier:       verifier,
 		Metrics:        govMetrics,
 		AuthSkip:       authSkip(cfg.Server.Reflection),
-		RateLimit:      interceptor.RateLimitConfig{RPS: 200, Burst: 100, TTL: 10 * time.Minute},
-		CircuitBreaker: interceptor.CBConfig{MaxFailures: 5, OpenInterval: 10 * time.Second, HalfOpenMax: 2},
-		LoadShedding:   loadSheddingConfig(cfg.Server.Reflection),
+		RateLimit:      rateLimitConfig(cfg.Server.RateLimit),
+		CircuitBreaker: circuitBreakerConfig(cfg.Server.CircuitBreaker),
+		LoadShedding:   loadSheddingConfig(cfg.Server),
 	})
 	if err != nil {
 		return fmt.Errorf("build interceptors: %w", err)
+	}
+	if cfg.Server.RateLimit.RPS == 0 {
+		log.Warn("rate limiting is disabled (server.rate_limit.rps=0)")
+	}
+	if cfg.Server.CircuitBreaker.MaxFailures == 0 {
+		log.Warn("circuit breaker is disabled (server.circuit_breaker.max_failures=0)")
+	}
+	if cfg.Server.LoadShedding.MaxInflight == 0 {
+		log.Warn("inflight load shedding is disabled (server.load_shedding.max_inflight=0)")
 	}
 
 	app, err := kernel.New(

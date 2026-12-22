@@ -19,6 +19,7 @@ coverage.*
 *.local.yaml
 
 # Docs and dev-only assets the binary does not need.
+REVIEW-*.md
 README.md
 CLAUDE.md
 AGENTS.md

@@ -52,6 +52,17 @@ func (s State) Serving() bool { return s != Unhealthy }
 // Check reports the current state of one component.
 type Check func(ctx context.Context) State
 
+// Ping adapts a context-aware probe such as sql.DB.PingContext or
+// pgxpool.Pool.Ping. A failed or cancelled probe reports Unhealthy.
+func Ping(probe func(context.Context) error) Check {
+	return func(ctx context.Context) State {
+		if probe == nil || ctx.Err() != nil || probe(ctx) != nil || ctx.Err() != nil {
+			return Unhealthy
+		}
+		return Healthy
+	}
+}
+
 // checkTimeout bounds a single check invocation. A check is expected to be
 // fast; without a ceiling a blocking check (a DB/Redis ping with no internal
 // deadline) would stall the serving Check RPC or a long-lived Watch stream for

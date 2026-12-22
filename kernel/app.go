@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -89,6 +90,7 @@ type appConfig struct {
 	gateway          http.Handler
 	mcp              http.Handler
 	httpWrap         func(http.Handler) http.Handler
+	resources        []func(context.Context) error
 	shutdownFns      []func(context.Context) error
 	extraServerOpts  []grpc.ServerOption
 	extraListeners   []extraListenerSpec
@@ -152,6 +154,16 @@ func WithHTTPWrap(mw func(http.Handler) http.Handler) Option {
 		a.httpWrap = func(h http.Handler) http.Handler { return mw(prev(h)) }
 	}
 }
+
+// WithResource registers a closer for a pool or other resource. On success New
+// takes ownership. On failure the caller still owns all resources. Closers run
+// once in reverse order after drain, before ordinary shutdown hooks. They share
+// the hook deadline and must honour cancellation, even on a failed start.
+func WithResource(closeFn func(context.Context) error) Option {
+	return func(a *appConfig) { a.resources = append(a.resources, closeFn) }
+}
+
+// WithShutdownHook registers a hook to run in registration order after resources.
 func WithShutdownHook(fn func(context.Context) error) Option {
 	return func(a *appConfig) { a.shutdownFns = append(a.shutdownFns, fn) }
 }
@@ -254,6 +266,12 @@ func New(opts ...Option) (*App, error) {
 	// order, so any consumer interceptor runs inside the framework chain.
 	serverOpts = append(serverOpts, ac.extraServerOpts...)
 
+	for _, closeFn := range ac.resources {
+		if closeFn == nil {
+			return nil, fmt.Errorf("kernel: WithResource requires a non-nil closer")
+		}
+	}
+	slices.Reverse(ac.resources)
 	a := &App{
 		proxies:     proxies,
 		cfg:         ac.cfg,
@@ -264,7 +282,7 @@ func New(opts ...Option) (*App, error) {
 		gateway:     ac.gateway,
 		mcp:         ac.mcp,
 		httpWrap:    ac.httpWrap,
-		shutdownFns: ac.shutdownFns,
+		shutdownFns: append(ac.resources, ac.shutdownFns...),
 		loopbackLis: bufconn.Listen(loopbackBufSize),
 	}
 	// Construct httpSrv here (its config is already known) so the field is

@@ -13,6 +13,17 @@ server:
   # reflection exposes the full service schema over the shared gRPC/HTTP/MCP
   # port (grpc.reflection.v1); intended for dev tooling (e.g. `buf curl --reflect`).
   reflection: false
+  # rate_limit:
+  #   rps: 200
+  #   burst: 100
+  #   ttl: 10m
+  #   max_entries: 0
+  # circuit_breaker:
+  #   max_failures: 5
+  #   open_interval: 10s
+  #   half_open_max: 2
+  # load_shedding:
+  #   max_inflight: 1024
 
 auth:
   # Placeholder only. The server REFUSES to start with this exact value, so set a

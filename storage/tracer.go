@@ -10,12 +10,12 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// DBTracer implements pgx.QueryTracer, emitting one OTel span per query with the
-// statement and command tag. It is the seam for N+1 detection (db.statement
-// count) and transaction-duration monitoring.
+// DBTracer implements pgx.QueryTracer. It records duration, command tag and
+// error status. SQL literals and driver errors may include personal data.
 type DBTracer struct {
-	tracer        trace.Tracer
-	serverAddress string
+	tracer           trace.Tracer
+	serverAddress    string
+	captureStatement bool
 }
 
 // NewDBTracer builds a DBTracer from a tracer provider (global if nil).
@@ -26,12 +26,27 @@ func NewDBTracer(tp trace.TracerProvider) *DBTracer {
 	return &DBTracer{tracer: tp.Tracer("github.com/yshengliao/gortexa/storage")}
 }
 
+// WithStatement returns a copy that also exports raw SQL as db.statement.
+// Only use this for parameterised statements with no sensitive literals.
+// Bind arguments and driver error text remain excluded.
+func (t *DBTracer) WithStatement() *DBTracer {
+	if t == nil {
+		return nil
+	}
+	clone := *t
+	clone.captureStatement = true
+	return &clone
+}
+
 type dbSpanKey struct{}
 
 // TraceQueryStart begins a db.query span.
 func (t *DBTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	ctx, span := t.tracer.Start(ctx, "db.query")
-	attrs := []attribute.KeyValue{attribute.String("db.system", "postgresql"), attribute.String("db.statement", data.SQL)}
+	attrs := []attribute.KeyValue{attribute.String("db.system", "postgresql")}
+	if t.captureStatement {
+		attrs = append(attrs, attribute.String("db.statement", data.SQL))
+	}
 	if t.serverAddress != "" {
 		attrs = append(attrs, attribute.String("server.address", t.serverAddress))
 	}
@@ -46,8 +61,7 @@ func (t *DBTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.Trac
 		return
 	}
 	if data.Err != nil {
-		span.RecordError(data.Err)
-		span.SetStatus(otelcodes.Error, data.Err.Error())
+		span.SetStatus(otelcodes.Error, "database query failed")
 	}
 	span.SetAttributes(attribute.String("db.command_tag", data.CommandTag.String()))
 	span.End()
@@ -60,5 +74,7 @@ func (t *DBTracer) WithServerAddress(addr string) *DBTracer {
 	if t == nil {
 		return nil
 	}
-	return &DBTracer{tracer: t.tracer, serverAddress: addr}
+	clone := *t
+	clone.serverAddress = addr
+	return &clone
 }
