@@ -276,7 +276,8 @@ func moduleImports(data []byte, module string) ([]byte, error) {
 		}
 		if sub == "gen/gortexa/ai/v1" {
 			sub = "api/" + sub
-		} else if !slices.Contains(runtimeDirs, sub) {
+		} else if !slices.Contains(runtimeDirs, sub) && sub != "httpmw/signature" &&
+			sub != "httpmw/idempotency" && sub != "httpmw/idempotency/pgstore" {
 			continue
 		}
 		changed = true

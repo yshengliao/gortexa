@@ -533,6 +533,59 @@ CREATE INDEX work_due ON work_items (due_at, id) WHERE status = 'pending';
 4. To roll back, pause claimers and drain in-flight calls. Preserve pending
    records for reconciliation. The framework creates and drops no tables.
 
+### Tenant commands in the v0.29.2 working tree
+
+The following packages are opt-in and unreleased. Existing handlers and the
+gRPC chain stay unchanged. Use TLS and configure independent secrets per
+service. Keep the idempotency header at its default when combining the two
+middlewares. Enforce the expected content type and resource authorisation
+before looking up a cached response.
+
+1. Pass a startup snapshot of `map[signature.Principal][]signature.Key` to
+   `httpmw/signature.New`. Use 32 random bytes per key, supplied by a secret
+   store. An empty operator identifies the tenant. Create a distinct grant
+   and secret for each authorised (tenant, operator) pair. All grants must
+   have an active key. Overlap validity intervals during rotation, then
+   rebuild the middleware without the old key. No sample keys ship.
+2. Sign the final request with `signature.Sign` after setting
+   `Idempotency-Key`. Send `X-Tenant-ID`, optional `X-Operator-ID`,
+   `X-Timestamp` (Unix seconds) and `X-Signature` (hex HMAC-SHA256).
+   The signed fields, in order, are `v1`, method, escaped path, encoded
+   query, tenant, operator, timestamp, idempotency key and lowercase hex
+   SHA-256 of the body. Use LF separators, retain empty optional fields
+   and omit the trailing newline. Go query encoding sorts keys and keeps
+   the order of repeated values. IDs and command keys use 1–128 ASCII
+   letters, digits or `-._~`. Headers outside this list are unsigned.
+3. Mount `verify(signature.OperatorOnly(resourceTenant, true)(dedup(handler)))`
+   on privileged routes. Resolve the resource tenant from the matched path
+   or trusted state. Use `signature.FromContext` for the verified actor.
+   A tenant route also needs to check its resource belongs to the principal.
+4. Configure `httpmw/idempotency.Middleware` with `Scope: signature.Scope`,
+   `Required: true`, explicit request and response limits, a lease longer
+   than the bounded handler deadline, and a replay TTL. The default
+   fingerprint includes method, route pattern, concrete path, canonical
+   query, content type, content encoding and body. It ignores insignificant
+   JSON whitespace but preserves member order and duplicate keys. Supply
+   a custom fingerprint if other inputs affect the result.
+5. For PostgreSQL, construct `httpmw/idempotency/pgstore.New` with the pool
+   and a qualified table identifier. Apply the DDL returned by `Schema()`
+   through your own migration. Restrict access to stored response bytes.
+   Purge expired completed rows using `expires_at <= clock_timestamp()`.
+   Keep pending records for reconciliation.
+
+An overlapping request returns 409 and `Retry-After`. A mismatched request
+returns 422. Replays preserve status and body, mark `Idempotency-Replayed:
+true` and only restore Content-Type, Content-Language and ETag. The default
+stores 2xx and 4xx. Override `Final` for transient client errors. A 5xx
+permits a retry. Panics or oversized responses leave the lease in place
+until expiry. Use bounded non-streaming handlers only.
+
+A signed command can be replayed inside the timestamp window. A lease can
+expire while an external operation is still running. Persist the domain
+idempotency key in the transaction that applies the change and reconcile
+unknown provider outcomes before sending anything again. For rollback,
+stop new commands, drain handlers and preserve both domain and replay records.
+
 ### Release acceptance
 
 Each v0.29.x tag is a separate checkpoint. Keep the previous release available

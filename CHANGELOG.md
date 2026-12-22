@@ -20,6 +20,13 @@ The next release targets v0.29.0. The remaining pre-1.0 work is planned on the v
 - PostgreSQL work leases, version-checked finalisation, status verification
   and bounded database retries. Applications supply their own table.
 
+### Planned for v0.29.2 (separate candidate)
+
+- Opt-in tenant and operator request signatures with key rotation and bounded
+  body reads, plus scoped HTTP idempotency with fenced PostgreSQL claims.
+- Migrate imports of these three subpackages explicitly, preserving other
+  application import paths.
+
 ### Added
 
 - The development CLI adds `update`, `outdated`, `upgrade`, `migrate`,
