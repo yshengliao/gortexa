@@ -209,7 +209,7 @@ new CLI in a separate directory and check its version before migration.
 
 ```sh
 cli_dir=$(mktemp -d)
-GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.1
+GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.2
 export PATH="$cli_dir:$PATH"
 gortexa version
 ```
@@ -218,7 +218,7 @@ gortexa version
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.29.1` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa upgrade --dry-run --to v0.29.2` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
 | `gortexa migrate --dry-run` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
 | `gortexa check` | Check tidy diffs, vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
@@ -231,14 +231,14 @@ files outside the module if you do not use version control. The two files are
 published separately. If an upgrade is interrupted, restore both from the
 same revision before retrying. Rebuild and test with your deployment tags.
 
-For a new service, `gortexa create shop --framework-version v0.29.1` opts into
+For a new service, `gortexa create shop --framework-version v0.29.2` opts into
 the published module. Plain `create` keeps the embedded framework. For an
 existing scaffold, use a clean Git checkout and the full ID of a trusted,
 unmodified scaffold commit. Keep the original checkout for rollback.
 
 ```sh
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.1 --dry-run
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.1 --out ../shop-next
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.2 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.2 --out ../shop-next
 (cd ../shop-next && gortexa check)
 ```
 
@@ -544,6 +544,59 @@ CREATE INDEX work_due ON work_items (due_at, id) WHERE status = 'pending';
    original command from this callback. Expiry cannot cancel a remote effect.
 4. To roll back, pause claimers and drain in-flight calls. Preserve pending
    records for reconciliation. The framework creates and drops no tables.
+
+### Tenant commands in v0.29.2
+
+The following packages are opt-in. Existing handlers and the
+gRPC chain stay unchanged. Use TLS and configure independent secrets per
+service. Keep the idempotency header at its default when combining the two
+middlewares. Enforce the expected content type and resource authorisation
+before looking up a cached response.
+
+1. Pass a startup snapshot of `map[signature.Principal][]signature.Key` to
+   `httpmw/signature.New`. Use 32 random bytes per key, supplied by a secret
+   store. An empty operator identifies the tenant. Create a distinct grant
+   and secret for each authorised (tenant, operator) pair. All grants must
+   have an active key. Overlap validity intervals during rotation, then
+   rebuild the middleware without the old key. No sample keys ship.
+2. Sign the final request with `signature.Sign` after setting
+   `Idempotency-Key`. Send `X-Tenant-ID`, optional `X-Operator-ID`,
+   `X-Timestamp` (Unix seconds) and `X-Signature` (hex HMAC-SHA256).
+   The signed fields, in order, are `v1`, method, escaped path, encoded
+   query, tenant, operator, timestamp, idempotency key and lowercase hex
+   SHA-256 of the body. Use LF separators, retain empty optional fields
+   and omit the trailing newline. Go query encoding sorts keys and keeps
+   the order of repeated values. IDs and command keys use 1–128 ASCII
+   letters, digits or `-._~`. Headers outside this list are unsigned.
+3. Mount `verify(signature.OperatorOnly(resourceTenant, true)(dedup(handler)))`
+   on privileged routes. Resolve the resource tenant from the matched path
+   or trusted state. Use `signature.FromContext` for the verified actor.
+   A tenant route also needs to check its resource belongs to the principal.
+4. Configure `httpmw/idempotency.Middleware` with `Scope: signature.Scope`,
+   `Required: true`, explicit request and response limits, a lease longer
+   than the bounded handler deadline, and a replay TTL. The default
+   fingerprint includes method, route pattern, concrete path, canonical
+   query, content type, content encoding and body. It ignores insignificant
+   JSON whitespace but preserves member order and duplicate keys. Supply
+   a custom fingerprint if other inputs affect the result.
+5. For PostgreSQL, construct `httpmw/idempotency/pgstore.New` with the pool
+   and a qualified table identifier. Apply the DDL returned by `Schema()`
+   through your own migration. Restrict access to stored response bytes.
+   Purge expired completed rows using `expires_at <= clock_timestamp()`.
+   Keep pending records for reconciliation.
+
+An overlapping request returns 409 and `Retry-After`. A mismatched request
+returns 422. Replays preserve status and body, mark `Idempotency-Replayed:
+true` and only restore Content-Type, Content-Language and ETag. The default
+stores 2xx and 4xx. Override `Final` for transient client errors. A 5xx
+permits a retry. Panics or oversized responses leave the lease in place
+until expiry. Use bounded non-streaming handlers only.
+
+A signed command can be replayed inside the timestamp window. A lease can
+expire while an external operation is still running. Persist the domain
+idempotency key in the transaction that applies the change and reconcile
+unknown provider outcomes before sending anything again. For rollback,
+stop new commands, drain handlers and preserve both domain and replay records.
 
 ### Release acceptance
 

@@ -11,6 +11,15 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.29.2] - 2026-12-22
+
+### Added
+
+- Opt-in tenant and operator request signatures with key rotation and bounded
+  body reads, plus scoped HTTP idempotency with fenced PostgreSQL claims.
+- Migrate imports of these three subpackages explicitly, preserving other
+  application import paths.
+
 ## [0.29.1] - 2026-12-22
 
 ### Added
@@ -467,7 +476,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.1...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.2...HEAD
+[0.29.2]: https://github.com/yshengliao/gortexa/compare/v0.29.1...v0.29.2
 [0.29.1]: https://github.com/yshengliao/gortexa/compare/v0.29.0...v0.29.1
 [0.29.0]: https://github.com/yshengliao/gortexa/compare/v0.28.12...v0.29.0
 [0.28.12]: https://github.com/yshengliao/gortexa/compare/v0.28.11...v0.28.12
