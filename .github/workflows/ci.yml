@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ['v0.29.[0-9]+']
   schedule:
     - cron: "0 6 * * *"
 
@@ -38,6 +39,8 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v7
         with:
@@ -158,8 +161,13 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           if [ ! -f CHANGELOG.md ]; then echo "no CHANGELOG.md — skipping"; exit 0; fi
-          tag="$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$(bash .github/scripts/acceptance-base.sh | sed -n 's/^baseline=//p')"
+            test -n "$tag" || exit 1
+          else
+            tag="$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
+          fi
           if [ -z "$tag" ]; then echo "no vX.Y.Z tag — skipping"; exit 0; fi
           # "pkg: change" lines under "## incompatible changes" in a report.
           incompatible() { awk '/^# /{p=$2; next} /^## /{i=/^## incompatible changes/; next} i&&NF{print p": "$0}' "$1" | sort; }

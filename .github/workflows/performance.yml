@@ -2,12 +2,86 @@ name: Performance
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Expected next v0.29.x tag (leave empty to infer)'
+        required: false
+        type: string
+  pull_request:
+    branches: [main]
+    paths:
+      - '**.go'
+      - '**.tmpl'
+      - '**/go.mod'
+      - '**/go.sum'
+      - 'Makefile'
+      - 'CHANGELOG.md'
+      - '.github/scripts/acceptance-*.sh'
+      - '.github/workflows/performance.yml'
+  push:
+    tags: ['v0.29.[0-9]+']
+
+concurrency:
+  group: acceptance-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  checkpoint:
+    if: github.repository == 'yshengliao/gortexa'
+    runs-on: ubuntu-latest
+    outputs:
+      target: ${{ steps.resolve.outputs.target }}
+      baseline: ${{ steps.resolve.outputs.baseline }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: resolve
+        env:
+          TARGET: ${{ inputs.target }}
+        run: bash .github/scripts/acceptance-base.sh "$TARGET" | tee -a "$GITHUB_OUTPUT"
+        shell: bash
+
+  consumers:
+    needs: checkpoint
+    name: ${{ needs.checkpoint.outputs.target }} migration from ${{ matrix.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [v0.27.2, v0.28.11]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - name: Install pinned generators
+        run: |
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          go -C tools install github.com/bufbuild/buf/cmd/buf \
+            google.golang.org/protobuf/cmd/protoc-gen-go \
+            google.golang.org/grpc/cmd/protoc-gen-go-grpc \
+            github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-grpc-gateway \
+            github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2
+      - name: Verify custom code, regenerate and test both module versions
+        env:
+          VERSION: ${{ matrix.version }}
+        run: bash .github/scripts/acceptance-consumer.sh "$VERSION"
+
   benchmarks:
+    if: github.event_name != 'pull_request'
+    needs: checkpoint
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -35,9 +109,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   compare:
+    needs: checkpoint
+    name: ${{ needs.checkpoint.outputs.target }} / ${{ matrix.scenario }}
     # Keep the baseline and candidate on the same runner. Separate runners
     # prevent a busy MCP benchmark from distorting gRPC tail latency.
-    if: github.repository == 'yshengliao/gortexa'
     strategy:
       fail-fast: false
       matrix:
@@ -47,7 +122,7 @@ jobs:
     permissions:
       contents: read
     env:
-      BASELINE: v0.28.12
+      BASELINE: ${{ needs.checkpoint.outputs.baseline }}
       SCENARIO: ${{ matrix.scenario }}
       GOMAXPROCS: "2"
     steps:
@@ -61,9 +136,8 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
-      - name: Compare against the pre-0.29 release
+      - name: Compare against the preceding release
         run: |
-          test "$(git rev-parse "$BASELINE^{commit}")" = e687ee737cff08dc0b491c8ee2ec828c0b609820
           go build -o "$RUNNER_TEMP/gortexa" ./cmd/gortexa
           echo "### $SCENARIO at $GITHUB_SHA vs $BASELINE" >> "$GITHUB_STEP_SUMMARY"
           "$RUNNER_TEMP/gortexa" bench --scenario "$SCENARIO" --compare "$BASELINE" \

@@ -498,13 +498,28 @@ throughout the patch series.
 | v0.29.5 | Optional outbox and fault-injection helpers | Isolated database checks, replay equivalence and redrive after a sink outage |
 | v0.29.6 and later patches | Dependency review and API freeze | Consumer builds, compatibility checks, migration and rollback rehearsal |
 
+### Release acceptance
+
+Each v0.29.x tag is a separate checkpoint. Keep the previous release available
+for rollback. Run the candidate tests first, then verify the exact tag and
+recheck the installed module, both documentation languages and the deployed
+site. A green branch preview covers the preview only. Record the commit, CI,
+code review and security review separately before promoting the release.
+
+The Performance workflow checks both historical scaffold layouts on pull
+requests, manual runs and release tags. It compares customised code byte for
+byte and exercises the migrated service against v0.28.12 and the candidate.
+Use the optional manual target to check the next patch. A missing predecessor
+stops the comparison. The workflow never publishes tags.
+
 ## Performance
 
 Run `GOMAXPROCS=2 make bench` with the same Go toolchain on both revisions.
 The target runs packages one at a time, saves eight samples in `bench.out`
-and summarises them with the project's pinned `benchstat`. The manual
-**Performance** workflow runs the same suite. Six separate jobs compare the
-HTTP, gRPC, pagination, rate limiter, cache and MCP cases with v0.28.12.
+and summarises them with the project's pinned `benchstat`. Manual and tag
+runs include the complete suite. Six separate jobs compare HTTP, gRPC,
+pagination, rate limiting, cache and MCP against the previous stable patch.
+The first v0.29.0 comparison uses v0.28.12.
 Each job runs both builds on one runner and requires eight samples per side.
 A significant regression over 10% in a tracked metric fails the comparison. Compare on the same host with
 identical benchmark files, as runner load and compiler versions affect results.
