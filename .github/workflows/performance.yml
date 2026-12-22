@@ -40,6 +40,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Test release sequence checks
+        run: bash .github/scripts/acceptance-base-test.sh
       - id: resolve
         env:
           TARGET: ${{ inputs.target }}
