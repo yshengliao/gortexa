@@ -1,23 +1,11 @@
 #!/usr/bin/env bash
-# install.sh — Gortexa dev-environment bootstrap. Homebrew-style: safe to run
-# from a checkout (./install.sh) or piped straight from the web:
-#
-#   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/yshengliao/gortexa/main/install.sh)"
-#
-# It corrects the Go module env for this process, then installs the pinned dev
-# toolchain declared as go.mod `tool` directives in tools/go.mod (buf + protoc
-# plugins + sqlc + govulncheck + benchstat) via `go install tool`. Idempotent:
-# re-running just reinstalls the same pinned versions.
-#
-# Side effects, stated up front:
-#   - When run outside a checkout, it clones the repo into ./gortexa (override
-#     with GORTEXA_DIR) to read the pinned tool versions; delete it afterwards
-#     if you don't want a checkout.
-#   - It only writes persistent Go config (~/.config/go/env) when it detects
-#     the known-broken dev-container values; on a normal machine your global
-#     Go configuration is left untouched.
+# Run from a reviewed checkout. Outside a checkout this clones into
+# GORTEXA_DIR (default ./gortexa). Set GORTEXA_REF to require a local tag
+# or branch matching HEAD and unchanged tool manifests. Use a fresh GOBIN
+# to keep existing binaries. No changes to persistent Go settings.
 set -euo pipefail
 
+export GOWORK=off
 # --- Preconditions ----------------------------------------------------------
 if ! command -v go >/dev/null 2>&1; then
   echo "ERROR: Go is not installed. Install Go >= 1.27 from https://go.dev/dl/ then re-run." >&2
@@ -35,10 +23,6 @@ if [[ ! "$GO_VERSION" =~ ^(devel[[:space:]]+)?go([0-9]+)\.([0-9]+) ]] ||
   exit 1
 fi
 
-# Read the persisted GOPRIVATE BEFORE overriding anything in this process, so
-# the broken-container detection below sees the machine's value, not our export.
-PERSISTED_GOPRIVATE="$(go env GOPRIVATE 2>/dev/null || true)"
-
 # --- Corrected Go env (this process only) ------------------------------------
 # The dev container ships GOPRIVATE/GOPROXY values that force github.com /
 # google.golang.org / go.opentelemetry.io to resolve direct-via-git, which the
@@ -46,32 +30,18 @@ PERSISTED_GOPRIVATE="$(go env GOPRIVATE 2>/dev/null || true)"
 # route through proxy.golang.org + sum.golang.org. GOPROXY/GOSUMDB are set
 # unconditionally, as the Makefile does: the inherited container GOPROXY is
 # itself one of the broken values.
-export GOPRIVATE="" GOINSECURE="" GONOSUMCHECK="" GONOSUMDB=""
-export GOFLAGS="-mod=mod"
+export GOPRIVATE="" GOINSECURE="" GONOPROXY="none" GONOSUMDB="none"
+export GOFLAGS="-mod=readonly"
 export GOPROXY="https://proxy.golang.org,direct"
 export GOSUMDB="sum.golang.org"
 export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}"
-
-# --- Persist corrections ONLY on machines with the broken container values ---
-# `go env -w` writes ~/.config/go/env and outlives this shell; on a normal
-# developer machine that would clobber unrelated private-module setups, so it
-# is gated on detecting the known-bad pattern.
-case "${PERSISTED_GOPRIVATE}" in
-  *github.com*|*google.golang.org*|*go.opentelemetry.io*)
-    echo "==> detected broken container Go env (GOPRIVATE=${PERSISTED_GOPRIVATE})"
-    echo "    persisting corrected module settings to \$(go env GOENV)"
-    echo "    restore later with: go env -w GOPRIVATE=\"${PERSISTED_GOPRIVATE}\""
-    go env -w GOPROXY="${GOPROXY}" GOSUMDB="${GOSUMDB}" GOTOOLCHAIN="${GOTOOLCHAIN}" \
-              GOFLAGS="${GOFLAGS}" GOPRIVATE="" GOINSECURE="" 2>/dev/null || true
-    ;;
-esac
 
 REPO_URL="${GORTEXA_REPO:-https://github.com/yshengliao/gortexa}"
 REPO_REF="${GORTEXA_REF:-main}"
 
 # --- Locate (or clone) the gortexa module root ------------------------------
 # If run inside a checkout, use it; otherwise reuse the ./gortexa (GORTEXA_DIR)
-# clone a previous run left behind, or clone (the curl|bash one-liner).
+# clone a previous run left behind, or clone.
 is_root() {
   [ -f "${1}/go.mod" ] && grep -q -e '^module github.com/yshengliao/gortexa$' -- "${1}/go.mod" 2>/dev/null
 }
@@ -98,7 +68,7 @@ else
     echo "ERROR: git is required to clone gortexa. Install git or run from a checkout." >&2
     exit 1
   fi
-  echo "==> no checkout found; cloning ${REPO_URL} (${REPO_REF}) into ./${DEST}"
+  echo "==> no checkout found; cloning the framework (${REPO_REF}) into ./${DEST}"
   echo "    (used to read the pinned tool versions; set GORTEXA_DIR to change the"
   echo "     location, delete the directory afterwards if you don't want a checkout)"
   # "--" ends option parsing so a REPO_URL/DEST beginning with "-" can't be read
@@ -109,7 +79,33 @@ fi
 cd "${ROOT}"
 
 # --- Install pinned tools ---------------------------------------------------
-GOBIN="$(go env GOPATH)/bin"
+if [ -n "${GORTEXA_REF:-}" ]; then
+  # Only accept literal tag or branch names, never revision expressions.
+  git check-ref-format "refs/tags/$REPO_REF" || exit 1
+  ref="refs/tags/$REPO_REF"
+  if ! git show-ref --verify --quiet "$ref"; then
+    ref="refs/heads/$REPO_REF"
+  fi
+  expected=$(git rev-parse --verify "$ref^{commit}") || exit 1
+  if [ "$(git rev-parse --show-prefix)" != "" ] || [ "$(git rev-parse HEAD)" != "$expected" ]; then
+    echo "ERROR: checkout does not match GORTEXA_REF. Use a fresh checkout." >&2
+    exit 1
+  fi
+  for file in tools/go.mod tools/go.sum; do
+    if [ -L tools ] || [ -L "$file" ] || [ ! -f "$file" ] ||
+       ! git show "$expected:$file" | cmp -s - "$file"; then
+      echo "ERROR: tool manifests differ from GORTEXA_REF. Use a fresh checkout." >&2
+      exit 1
+    fi
+  done
+fi
+
+GOBIN="$(go env GOBIN)"
+if [ -z "$GOBIN" ]; then
+  gopath="$(go env GOPATH)"
+  GOBIN="${gopath%%:*}/bin"
+fi
+export GOBIN
 echo "==> go: $(go version)"
 echo "==> installing pinned dev tools (tools/go.mod directives) into ${GOBIN}"
 go -C tools install tool
@@ -117,8 +113,5 @@ go -C tools install tool
 echo ""
 echo "==> done. Installed: buf, protoc-gen-go, protoc-gen-go-grpc,"
 echo "    protoc-gen-grpc-gateway, protoc-gen-openapiv2, sqlc, govulncheck, benchstat."
-echo "    Add them to PATH (now, and in your shell profile):"
-echo "      export PATH=\"${GOBIN}:\$PATH\""
-echo "    Next (new project):    go install github.com/yshengliao/gortexa/cmd/gortexa@latest"
-echo "                           gortexa create myapp --module github.com/me/myapp"
-echo "    Next (this checkout):  cd ${ROOT} && make gen && make build"
+printf '    export PATH=%q:$PATH\n' "$GOBIN"
+echo "    See the quickstart to install the matching CLI in a fresh directory."

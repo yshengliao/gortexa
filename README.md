@@ -57,28 +57,41 @@ the single source of truth; **one h2c port** multiplexes three protocols:
 
 ## Quickstart
 
-Install the dev toolchain — a Homebrew-style one-liner that installs the pinned tools (buf, protoc plugins, sqlc, …). Run outside a checkout it clones this repo into `./gortexa` (override with `GORTEXA_DIR`, delete afterwards if unwanted); it only persists Go env corrections when it detects the broken dev-container values:
+Start a fresh Bash session in an empty directory. Install Git, curl, OpenSSL and jq first. A direct `go install` can overwrite a customised CLI without a backup. These steps put the CLI and tools in a new directory. Keep the same shell open for the rest of this guide.
 
 ```bash
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/yshengliao/gortexa/main/install.sh)"
+set -euo pipefail
+GORTEXA_VERSION="v0.29.8"
+export GOTOOLCHAIN=auto
+work=$(mktemp -d "$HOME/gortexa.XXXXXXXX")
+git clone --depth 1 --branch "$GORTEXA_VERSION" https://github.com/yshengliao/gortexa.git "$work/src"
+git -C "$work/src" rev-parse HEAD
+cat "$work/src/install.sh"
 ```
 
-Install the CLI:
+Compare the commit with the [release tag](https://github.com/yshengliao/gortexa/tree/v0.29.8) and review the installer before continuing. It checks the local tag and tool manifests. Its Go proxy settings apply only to the installer process. It leaves persistent Go settings alone. The installer uses proxy.golang.org with direct fallback and sum.golang.org. If policy requires an internal mirror, replace the installer step with `go -C "$work/src/tools" install tool` under your approved Go settings.
 
 ```bash
-go install github.com/yshengliao/gortexa/cmd/gortexa@latest
-export PATH="$(go env GOPATH)/bin:$PATH"   # go install lands here; add to your shell profile
+mkdir "$work/bin"
+export GOBIN="$work/bin"
+(cd "$work/src" && GORTEXA_REF="$GORTEXA_VERSION" bash install.sh)
+go install github.com/yshengliao/gortexa/cmd/gortexa@"$GORTEXA_VERSION"
+export PATH="$GOBIN:$PATH"
+test "$(command -v gortexa)" = "$GOBIN/gortexa"
+gortexa version
+gortexa doctor
 ```
 
-Without the PATH line the next command fails with `command not found: gortexa` —
-most shells do not have `$(go env GOPATH)/bin` on PATH by default.
+Keep the printed directory from `echo "$GOBIN"` on your PATH if you want to use these binaries in future sessions.
 
 Scaffold a project, generate a CRUD API, and run it on one h2c port (`:8080`):
 
 ```bash
-gortexa create myapp --module github.com/me/myapp
+gortexa create myapp --module github.com/me/myapp --ref "$GORTEXA_VERSION"
 cd myapp
 gortexa gen billing/v1 Invoice
+export GORTEXA_SERVER__ADDR=127.0.0.1:8080
+export GORTEXA_AUTH__JWT_SECRET="$(openssl rand -hex 32)"
 gortexa run
 ```
 
@@ -88,15 +101,15 @@ Or work in this repo directly with `make` (`bootstrap` installs the pinned toolc
 make bootstrap
 make gen
 make test
-make run
+GORTEXA_SERVER__ADDR=127.0.0.1:8080 GORTEXA_AUTH__JWT_SECRET="$(openssl rand -hex 32)" make run
 ```
 
 Then, against the running server (health is open; `/v1/resources/x` returns 401 — auth is shared with gRPC):
 
 ```bash
-curl localhost:8080/healthz
-curl -XPOST localhost:8080/mcp -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-curl localhost:8080/v1/resources/x
+curl 127.0.0.1:8080/healthz
+curl -XPOST 127.0.0.1:8080/mcp -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+curl 127.0.0.1:8080/v1/resources/x
 ```
 
 ## Use as a module
@@ -106,15 +119,13 @@ and replace `example.com/myservice` with your module path.
 
 ```bash
 go mod init example.com/myservice
-go get github.com/yshengliao/gortexa@v0.29.7
+go get github.com/yshengliao/gortexa@v0.29.8
 ```
 
-For an existing project, run only the following command next to `go.mod`.
-Skip it if you already use a newer version. Preserve local changes to
-`vendor/` before updating dependencies.
+Use this command only to add Gortexa for the first time. For an existing dependency, preview `gortexa upgrade --dry-run --to v0.29.8` instead. If you vendor dependencies, save local edits, run `go mod vendor` in a clean copy after adding imports and review the diff.
 
 ```bash
-go get github.com/yshengliao/gortexa@v0.29.7
+go get github.com/yshengliao/gortexa@v0.29.8
 ```
 
 Save the example as `main.go` in the new project's root or a fresh directory
@@ -133,6 +144,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/yshengliao/gortexa/config"
 	"github.com/yshengliao/gortexa/health"
 	"github.com/yshengliao/gortexa/kernel"
 )
@@ -141,9 +153,14 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// defaults: h2c on :8080, graceful shutdown. WithoutInterceptors is a
-	// deliberate opt-out: no recover, auth, rate limit or validation.
-	app, err := kernel.New(kernel.WithoutInterceptors())
+	// Local health demo only. No authentication or validation interceptors.
+	cfg, err := config.BuildForExternalAuth(config.WithEnviron(func() []string {
+		return []string{"GORTEXA_SERVER__ADDR=127.0.0.1:8080"}
+	}))
+	if err != nil {
+		log.Fatal(err)
+	}
+	app, err := kernel.New(kernel.WithConfig(cfg), kernel.WithoutInterceptors())
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -228,8 +245,8 @@ If you use a customised CLI, keep it in its current directory. Install the
 new CLI in a separate directory and check its version before migration.
 
 ```sh
-cli_dir=$(mktemp -d)
-GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.7
+cli_dir=$(mktemp -d) || exit 1
+GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.8
 export PATH="$cli_dir:$PATH"
 gortexa version
 ```
@@ -238,8 +255,8 @@ gortexa version
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.29.7` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
-| `gortexa migrate --dry-run` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
+| `gortexa upgrade --dry-run --to v0.29.8` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa migrate --dry-run --to v0.29.8` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
 | `gortexa check` | Check tidy diffs, build from the module root, run vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
 | `gortexa audit --scan symbol` | Run govulncheck on the selected project. Package and module scans have broader scope than reachable calls. |
@@ -253,20 +270,21 @@ If the module has a `vendor/` directory, the build, vet and race tests use
 vendor changes before regenerating dependencies in a clean checkout.
 Review the diff and run the project's normal build and tests.
 
-Run `upgrade` in the consumer module. Commit or preserve local edits to
+Run `upgrade` at the module root. Review workspace overrides before using
+`GOWORK=off`. Outside Git, local edits cannot be detected. Commit or preserve local edits to
 `go.mod` and `go.sum` first, including in a monorepo. Keep a copy of both
 files outside the module if you do not use version control. The two files are
 published separately. If an upgrade is interrupted, restore both from the
 same revision before retrying. Rebuild and test with your deployment tags.
 
-For a new service, `gortexa create shop --framework-version v0.29.7` opts into
+For a new service, `gortexa create shop --framework-version v0.29.8` opts into
 the published module. Plain `create` keeps the embedded framework. For an
-existing scaffold, use a clean Git checkout and the full ID of a trusted,
+existing scaffold, install the matching tagged tools, use a clean standalone Git root and the full ID of a trusted,
 unmodified scaffold commit. Keep the original checkout for rollback.
 
 ```sh
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.7 --dry-run
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.7 --out ../shop-next
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.8 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.8 --out ../shop-next
 (cd ../shop-next && gortexa check)
 ```
 
@@ -297,8 +315,8 @@ module files together for rollback. Avoid `gen --force` on customised logic.
 ## Notes
 
 - Requires Go 1.27 (auto-downloaded via `GOTOOLCHAIN`, which itself needs an
-  installed Go >= 1.21). `make` exports the corrected module proxy env; run
-  `install.sh` once if building outside `make`.
+  installed Go >= 1.21). `make` exports the corrected module proxy env; the
+  installer only adjusts its own process environment.
 - Integration tests needing real NATS/Redis/Postgres+PgBouncer are behind
   the `integration` build tag (`make test-integration`); the default suite
   needs no services.
@@ -307,11 +325,12 @@ module files together for rollback. Avoid `gen --force` on customised logic.
 
 ### Local telemetry
 
-Run `make dev` first. The sample server and container use TLS by default.
+Run `make dev` first. The OTLP exporters use TLS by default.
 For the local plaintext Collector, scope the override to one invocation
 and keep all enabled OTLP endpoints on loopback:
 
 ```sh
+GORTEXA_SERVER__ADDR=127.0.0.1:8080 \
 GORTEXA_OBSERV__OTLP_INSECURE=true \
 GORTEXA_OBSERV__TRACING_OTLP=127.0.0.1:4317 \
 GORTEXA_OBSERV__METRICS_OTLP=127.0.0.1:4317 \
