@@ -57,7 +57,7 @@ the single source of truth; **one h2c port** multiplexes three protocols:
 
 ## Quickstart
 
-Start a fresh Bash session in an empty directory. Install Git, curl, OpenSSL and jq first. A direct `go install` can overwrite a customised CLI without a backup. These steps put the CLI and tools in a new directory. Keep the same shell open for the rest of this guide.
+In an empty directory, run `bash --noprofile --norc` on its own first. A failed check exits this child shell. Install Git, curl, OpenSSL and jq first. A direct `go install` can overwrite a customised CLI without a backup. These steps put the CLI and tools in a new directory. Keep the same shell open for the rest of this guide.
 
 ```bash
 set -euo pipefail
@@ -82,7 +82,7 @@ gortexa version
 gortexa doctor
 ```
 
-Keep the printed directory from `echo "$GOBIN"` on your PATH if you want to use these binaries in future sessions.
+Use `echo "$GOBIN"` to find the directory to add to your PATH if you want to use these binaries in future sessions.
 
 Scaffold a project, generate a CRUD API, and run it on one h2c port (`:8080`):
 
