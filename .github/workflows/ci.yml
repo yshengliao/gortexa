@@ -30,19 +30,6 @@ jobs:
     # The job only reads the repository; nothing here writes to it.
     permissions:
       contents: read
-    services:
-      # Real Redis for the opt-in cache backend's integration test (the default
-      # cache backend is in-memory and needs no service). Matches
-      # deploy/docker-compose.yaml.
-      redis:
-        image: redis:7
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     steps:
       - name: Validate the release ref for manual checks
         if: github.event_name == 'workflow_dispatch'
@@ -230,13 +217,38 @@ jobs:
         run: make test-monitoring
 
       - name: Test (integration)
-        run: make test-integration
+        shell: bash
+        run: |
+          # Redis checks this host setting at startup. Never change a self-hosted runner.
+          previous=
+          redis=
+          cleanup() {
+            if [[ -n "$previous" ]]; then sudo sysctl -w "vm.overcommit_memory=$previous"; fi
+            if [[ -n "$redis" ]]; then
+              docker logs "$redis"
+              docker stop "$redis"
+            fi
+          }
+          trap cleanup EXIT
+          if [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]; then
+            previous=$(sysctl -n vm.overcommit_memory)
+            sudo sysctl -w vm.overcommit_memory=1
+          fi
+          redis=$(docker run --rm -d -p 127.0.0.1::6379 redis:7 redis-server --save '' --appendonly no)
+          for i in {1..30}; do
+            if docker exec "$redis" redis-cli ping | grep -qx PONG; then break; fi
+            sleep 1
+          done
+          docker exec "$redis" redis-cli ping | grep -qx PONG
+          REDIS_ADDR=$(docker port "$redis" 6379/tcp)
+          test -n "$REDIS_ADDR"
+          export REDIS_ADDR
+          make test-integration
         env:
           # Force the storage and Redis integration tests (fail instead of
           # skip) against the compose PgBouncer and the redis service.
           PGBOUNCER_DSN: postgres://postgres@127.0.0.1:6432/gortexa?sslmode=disable
           POSTGRES_TEST_DSN: postgres://postgres@127.0.0.1:5432/gortexa?sslmode=disable
-          REDIS_ADDR: 127.0.0.1:6379
 
       - name: Verify PostgreSQL writer, standby and promotion
         if: github.repository == 'yshengliao/gortexa'

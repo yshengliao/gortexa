@@ -45,9 +45,14 @@ if [[ $ref == v0.28.11 ]]; then
     test "$(go list -mod=readonly -m -f '{{.Version}}' github.com/yshengliao/gortexa)" = "$previous"
   )
 fi
-git clone --quiet --no-local --depth 1 --branch "$ref" -- "$root" "$work/layout"
+# The historical CLI clones with --branch. Give it a branch at the pinned
+# commit so Git never has to treat an annotated tag as a branch tip.
+git init --quiet "$work/layout"
+git -C "$work/layout" fetch --quiet --no-tags --depth 1 "file://$root" "refs/tags/$ref"
+git -C "$work/layout" checkout --quiet -b fixture "$commit"
+test "$(git -C "$work/layout" rev-parse HEAD)" = "$commit"
 go -C "$work/layout" build -mod=readonly -o "$work/old" ./cmd/gortexa
-"$work/old" create "$work/shop" --module example.org/shop --ref "$ref" --repo "file://$root"
+"$work/old" create "$work/shop" --module example.org/shop --ref fixture --repo "file://$work/layout"
 cd "$work/shop"
 # Consumers commit the generated bindings before customising their scaffold.
 make gen
