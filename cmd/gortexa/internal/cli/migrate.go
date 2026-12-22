@@ -25,6 +25,7 @@ var runtimeDirs = []string{"apperr", "auth", "cache", "client", "config", "healt
 var runtimeSubpackages = []string{
 	"config/envload", "observability/sli", "observability/audit",
 	"httpmw/signature", "httpmw/idempotency", "httpmw/idempotency/pgstore",
+	"storage/outbox", "testutil/pgtest", "testutil/commandtest",
 	"storage/pghealth", "storage/pglock",
 }
 

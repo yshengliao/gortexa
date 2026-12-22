@@ -42,6 +42,13 @@ The next release targets v0.29.0. The remaining pre-1.0 work is planned on the v
 - Configure both OTLP gRPC signals together. Check the trace in an isolated
   Jaeger instance and validate Prometheus exposition with promtool.
 
+### Planned for v0.29.5 (separate candidate)
+
+- Add a caller-owned PostgreSQL outbox with fenced delivery, optional
+  ordering, bounded backoff, parked IDs, redrive and retention.
+- Exercise signed replays, provider outages and lost replies with isolated
+  command fixtures. Check the PostgreSQL identity before test setup.
+
 ### Added
 
 - The development CLI adds `update`, `outdated`, `upgrade`, `migrate`,

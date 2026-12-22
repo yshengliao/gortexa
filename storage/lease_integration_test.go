@@ -15,6 +15,7 @@ import (
 
 	"github.com/yshengliao/gortexa/config"
 	"github.com/yshengliao/gortexa/storage"
+	"github.com/yshengliao/gortexa/testutil/pgtest"
 )
 
 func leasePool(t *testing.T) *pgxpool.Pool {
@@ -32,12 +33,8 @@ func fixturePool(t *testing.T, source string) *pgxpool.Pool {
 	if err != nil || cfg.ConnConfig.Host != "127.0.0.1" || len(cfg.ConnConfig.Fallbacks) != 0 || cfg.ConnConfig.Database != "gortexa" || cfg.ConnConfig.User != "postgres" {
 		t.Fatal("unexpected database target")
 	}
-	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
-		var ok bool
-		if err := c.QueryRow(ctx, "SELECT current_database()='gortexa' AND current_user='postgres' AND current_setting('server_version_num')::int / 10000=18").Scan(&ok); err != nil || !ok {
-			return errors.New("unexpected database identity")
-		}
-		return nil
+	if err := pgtest.Guard(cfg, "gortexa", "postgres", 18); err != nil {
+		t.Fatal(err)
 	}
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 	if err != nil {
@@ -215,5 +212,29 @@ func TestRetryTx(t *testing.T) {
 		if (err == nil) != tc.success || attempts != tc.want {
 			t.Fatal(tc, attempts, err)
 		}
+	}
+}
+
+func TestFixtureIdentityBeforeSetup(t *testing.T) {
+	dsn := os.Getenv("POSTGRES_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set POSTGRES_TEST_DSN")
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal("bad fixture DSN")
+	}
+	setup := false
+	cfg.AfterConnect = func(context.Context, *pgx.Conn) error { setup = true; return nil }
+	if err := pgtest.Guard(cfg, "gortexa", "postgres", 999); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal("pool config")
+	}
+	defer pool.Close()
+	if err := pool.Ping(t.Context()); err == nil || err.Error() != "pgtest: unexpected database identity" || setup {
+		t.Fatal("wrong server version passed guard or reached setup")
 	}
 }
