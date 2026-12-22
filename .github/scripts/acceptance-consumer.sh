@@ -49,6 +49,11 @@ git clone --quiet --no-local --depth 1 --branch "$ref" -- "$root" "$work/layout"
 go -C "$work/layout" build -mod=readonly -o "$work/old" ./cmd/gortexa
 "$work/old" create "$work/shop" --module example.org/shop --ref "$ref" --repo "file://$root"
 cd "$work/shop"
+# Consumers commit the generated bindings before customising their scaffold.
+make gen
+if [[ $ref == v0.27.2 ]]; then
+  test -f gen/gortexa/ai/v1/annotations.pb.go
+fi
 git add -A
 git -c user.name=Fixture -c user.email=fixture@example.org commit -qm scaffold
 baseline=$(git rev-parse HEAD)
@@ -67,6 +72,7 @@ GO
 git add internal/logic/custom.go internal/logic/custom_test.go
 git -c user.name=Fixture -c user.email=fixture@example.org commit -qm customisation
 "$work/gortexa" migrate --baseline "$baseline" --to "$previous" --out "$work/service"
+test ! -e "$work/service/gen/gortexa/ai/v1/annotations.pb.go"
 cmp internal/logic/custom.go "$work/service/internal/logic/custom.go"
 test -z "$(git status --porcelain)"
 # A local framework fork must stop migration before any output is written.
