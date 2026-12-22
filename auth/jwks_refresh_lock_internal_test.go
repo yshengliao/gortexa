@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -91,4 +92,125 @@ func TestKeySetConcurrentUnknownKidsFetchOnce(t *testing.T) {
 	if _, ok := ks.key(context.Background(), "k1"); !ok {
 		t.Fatal("known kid missing after refresh")
 	}
+}
+
+func TestKeySetWaitsForRotatedKey(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rotated := &ecdsa.PublicKey{}
+		release := make(chan struct{})
+		var calls atomic.Int32
+		ks := &KeySet{
+			fetch: func(context.Context) (map[string]crypto.PublicKey, error) {
+				calls.Add(1)
+				<-release
+				return map[string]crypto.PublicKey{"new": rotated}, nil
+			},
+		}
+		lookup := func(ctx context.Context, results chan<- bool) {
+			k, ok := ks.key(ctx, "new")
+			results <- ok && k == rotated
+		}
+		const count = 9
+		results := make(chan bool, count)
+		go lookup(t.Context(), results)
+		synctest.Wait()
+		for i := 1; i < count; i++ {
+			go lookup(t.Context(), results)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancelled := make(chan bool, 1)
+		go lookup(ctx, cancelled)
+		synctest.Wait()
+		if len(results) != 0 || len(cancelled) != 0 {
+			t.Error("lookup returned before rotation finished")
+		}
+		cancel()
+		synctest.Wait()
+		select {
+		case ok := <-cancelled:
+			if ok {
+				t.Error("cancelled lookup succeeded")
+			}
+		default:
+			t.Error("cancelled lookup still waiting for refresh")
+		}
+		close(release)
+		hits := 0
+		for range count {
+			if <-results {
+				hits++
+			}
+		}
+		if hits != count || calls.Load() != 1 {
+			t.Fatalf("hits=%d fetches=%d, want %d/1", hits, calls.Load(), count)
+		}
+	})
+}
+
+func TestKeySetFailedRefreshWakesWaiters(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var calls atomic.Int32
+		ks := &KeySet{
+			keys: map[string]crypto.PublicKey{"known": &ecdsa.PublicKey{}},
+			fetch: func(context.Context) (map[string]crypto.PublicKey, error) {
+				calls.Add(1)
+				<-release
+				return nil, context.DeadlineExceeded
+			},
+		}
+		results := make(chan bool, 2)
+		for range 2 {
+			go func() {
+				_, ok := ks.key(t.Context(), "unknown")
+				results <- ok
+			}()
+		}
+		synctest.Wait()
+		close(release)
+		for range 2 {
+			if <-results {
+				t.Error("unknown key resolved after failure")
+			}
+		}
+		if _, ok := ks.key(t.Context(), "known"); !ok {
+			t.Error("cached key lost after failure")
+		}
+		if _, ok := ks.key(t.Context(), "unknown"); ok || calls.Load() != 1 {
+			t.Error("failed refresh did not respect the gap")
+		}
+	})
+}
+
+func TestKeySetRefreshPanicReleasesWaiters(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		ks := &KeySet{fetch: func(context.Context) (map[string]crypto.PublicKey, error) {
+			<-release
+			panic("transport failed")
+		}}
+		go func() {
+			defer func() {
+				if recover() != "transport failed" {
+					t.Error("expected transport panic")
+				}
+			}()
+			ks.key(t.Context(), "new")
+		}()
+		synctest.Wait()
+		done := make(chan bool, 1)
+		go func() {
+			_, ok := ks.key(t.Context(), "new")
+			done <- ok
+		}()
+		synctest.Wait()
+		close(release)
+		if <-done {
+			t.Error("unexpected key after transport panic")
+		}
+		synctest.Wait()
+		if ks.refreshing != nil {
+			t.Error("refresh still in progress")
+		}
+	})
 }

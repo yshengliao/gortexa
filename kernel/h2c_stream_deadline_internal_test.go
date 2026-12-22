@@ -163,24 +163,76 @@ func TestHeadersOnlyGRPCStreamIsReaped(t *testing.T) {
 	}
 }
 
-// TestGRPCStreamDeadlineClearsAfterFirstRead pins the other half: the deadline
-// is a first-message deadline, not a body deadline. Once bytes of the request
-// arrive the stream is in the handler's hands (and, for a streaming RPC, in the
-// chain's), so a slow but live client must not be reset by it.
-func TestGRPCStreamDeadlineClearsAfterFirstRead(t *testing.T) {
+func TestGRPCStreamDeadlineReapsPartialMessage(t *testing.T) {
 	const firstMsg = 300 * time.Millisecond
 	addr := startRawServer(t, firstMsg)
-	c := dialRawH2(t, addr)
-	c.openGRPCStream(1, "/grpc.health.v1.Health/Check")
-	// A partial gRPC frame: the 5-byte length-prefix header announcing a
-	// 2-byte message that never follows. The transport reads these bytes (the
-	// first Read succeeds) and then waits for the rest.
-	if err := c.fr.WriteData(1, false, []byte{0, 0, 0, 0, 2}); err != nil {
-		t.Fatal(err)
+	for name, fragment := range map[string][]byte{
+		"partial header":  {0},
+		"header only":     {0, 0, 0, 0, 2},
+		"partial payload": {0, 0, 0, 0, 2, 10},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := dialRawH2(t, addr)
+			c.openGRPCStream(1, "/grpc.health.v1.Health/Check")
+			if err := c.fr.WriteData(1, false, fragment); err != nil {
+				t.Fatal(err)
+			}
+			if ended, err := c.waitForStreamEnd(1, 10*firstMsg); err != nil || !ended {
+				t.Fatalf("waiting for incomplete message to expire: ended=%v err=%v", ended, err)
+			}
+		})
 	}
+}
 
-	ended, _ := c.waitForStreamEnd(1, 4*firstMsg)
-	if ended {
-		t.Fatalf("stream was ended after its first request bytes arrived: the first-message deadline must be cleared on the first successful read")
+func TestFirstMessageDeadlineBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		wire       []byte
+		completeAt int
+	}{
+		{"empty", []byte{0, 0, 0, 0, 0}, 5},
+		{"compressed with trailing data", []byte{1, 0, 0, 0, 2, 1, 2, 0, 0, 0, 0, 0}, 7},
+		{"maximum length", []byte{0, 255, 255, 255, 255, 1}, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for size := 1; size <= len(tc.wire); size++ {
+				clears := 0
+				body := &firstMessageBody{ReadCloser: io.NopCloser(bytes.NewReader(tc.wire)), clear: func() { clears++ }}
+				buf := make([]byte, size)
+				for total := 0; total < len(tc.wire); {
+					n, err := body.Read(buf)
+					if err != nil || n == 0 || !bytes.Equal(buf[:n], tc.wire[total:total+n]) {
+						t.Fatalf("read changed data at %d: %v", total, err)
+					}
+					total += n
+					want := 0
+					if tc.completeAt >= 0 && total >= tc.completeAt {
+						want = 1
+					}
+					if clears != want {
+						t.Fatalf("chunk=%d after %d bytes: clears=%d, want %d", size, total, clears, want)
+					}
+				}
+				body.clearOnce()
+				if clears != 1 {
+					t.Errorf("after handler exit: clears=%d, want 1", clears)
+				}
+			}
+		})
+	}
+}
+
+// A complete, fragmented HealthCheckRequest must leave Watch open.
+func TestGRPCStreamDeadlineAllowsLongWatch(t *testing.T) {
+	const firstMsg = 300 * time.Millisecond
+	c := dialRawH2(t, startRawServer(t, firstMsg))
+	c.openGRPCStream(1, "/grpc.health.v1.Health/Watch")
+	for _, data := range [][]byte{{0, 0}, {0, 0, 2, 10}, {0}} {
+		if err := c.fr.WriteData(1, false, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ended, err := c.waitForStreamEnd(1, 4*firstMsg); err != nil || ended {
+		t.Fatalf("Watch ended after a complete first message: ended=%v err=%v", ended, err)
 	}
 }
