@@ -377,3 +377,50 @@ func TestUpgradeRejectsDroppedExtension(t *testing.T) {
 		t.Fatalf("lost dependency: %v", err)
 	}
 }
+
+func TestCheckBuildsFromModuleRoot(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, filepath.Join(root, "go.mod"), "module example.com/app\n\ngo 1.27.0\n")
+	// Vet and test compilation can pass even when an executable has no entry point.
+	writeFixture(t, filepath.Join(root, "main.go"), "package main\n")
+	writeFixture(t, filepath.Join(root, "cmd/demo/main.go"), "package main\nfunc main() {}\n")
+	t.Chdir(filepath.Join(root, "cmd/demo"))
+	t.Setenv("GOPROXY", "off")
+	out, err := invokeCLI(t, "check")
+	if err == nil || !strings.Contains(out, "go build ") || !strings.Contains(out, "example.com/app") {
+		t.Fatalf("expected a root build error, got %q, %v", out, err)
+	}
+}
+
+func TestCheckVendoredConsumer(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	t.Setenv("GOPROXY", "off")
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFLAGS", "-mod=readonly")
+	mod := "module example.com/app\n\ngo 1.27.0\n\nrequire example.com/lib v1.0.0\n\nreplace example.com/lib => ./lib\n"
+	writeFixture(t, "go.mod", mod)
+	writeFixture(t, "lib/go.mod", "module example.com/lib\n\ngo 1.27.0\n")
+	writeFixture(t, "lib/lib.go", "package lib\n")
+	writeFixture(t, "main.go", "package main\nimport _ \"example.com/lib\"\nfunc main() {}\n")
+	writeFixture(t, "vendor/keep.txt", "custom")
+	if out, err := invokeCLI(t, "upgrade", "--dry-run"); err == nil || !strings.Contains(err.Error(), "vendor") {
+		t.Fatalf("upgrade with missing vendor manifest: %q, %v", out, err)
+	}
+	if out, err := invokeCLI(t, "check"); err == nil || !strings.Contains(out, "inconsistent vendoring") {
+		t.Fatalf("missing vendor manifest: %q, %v", out, err)
+	}
+	if data, err := os.ReadFile("vendor/keep.txt"); err != nil || string(data) != "custom" {
+		t.Fatal("vendor changed")
+	}
+	if out, err := exec.Command("go", "mod", "vendor").CombinedOutput(); err != nil {
+		t.Fatalf("vendor fixture: %s, %v", out, err)
+	}
+	if out, err := invokeCLI(t, "check"); err != nil {
+		t.Fatalf("valid vendor: %q, %v", out, err)
+	}
+	writeFixture(t, "go.mod", strings.Replace(mod, "v1.0.0", "v1.1.0", 1))
+	if out, err := invokeCLI(t, "check"); err == nil || !strings.Contains(out, "inconsistent vendoring") {
+		t.Fatalf("stale vendor manifest: %q, %v", out, err)
+	}
+}

@@ -11,6 +11,16 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.29.7] - 2026-12-22
+
+### Fixed
+
+- `gortexa check` now builds all packages from the module root before vet
+  and race tests. This catches link failures outside the example directory.
+- Build, vet and race checks use the module’s vendor tree when present.
+  `gortexa upgrade` refuses to modify vendored projects even if
+  `vendor/modules.txt` is missing. Review and refresh vendor files manually.
+
 ## [0.29.6] - 2026-12-22
 
 ### Changed

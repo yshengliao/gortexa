@@ -106,9 +106,21 @@ func newConfigCmd() *cobra.Command {
 
 const redisTests = "internal/resp/redistest"
 
+// A missing modules.txt can itself indicate an incomplete vendor tree.
+func hasVendor(root string) (bool, error) {
+	info, err := os.Stat(filepath.Join(root, "vendor"))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect vendor directory: %w", err)
+	}
+	return info.IsDir(), nil
+}
+
 func newCheckCmd() *cobra.Command {
 	var integration, audit bool
-	c := projectCommand("check", "Check module hygiene, vet and run race tests", func(cmd *cobra.Command, root, _ string) error {
+	c := projectCommand("check", "Check module hygiene, build all packages, vet and run race tests", func(cmd *cobra.Command, root, _ string) error {
 		tests := []string{"test", "-race"}
 		if integration {
 			tests = append(tests, "-tags=integration")
@@ -118,7 +130,20 @@ func newCheckCmd() *cobra.Command {
 			dirs = append(dirs, filepath.Join(root, redisTests))
 		}
 		for _, dir := range dirs {
-			for _, args := range [][]string{{"mod", "tidy", "-diff"}, {"vet", "./..."}, append(tests, "./...")} {
+			vendored, err := hasVendor(dir)
+			if err != nil {
+				return err
+			}
+			mode := "-mod=readonly"
+			if vendored {
+				mode = "-mod=vendor"
+			}
+			for _, args := range [][]string{
+				{"mod", "tidy", "-diff"},
+				{"build", mode, "-o", os.DevNull, "./..."},
+				{"vet", mode, "./..."},
+				append(tests, mode, "./..."),
+			} {
 				cmd.PrintErrln("go", strings.Join(args, " "))
 				if err := task(cmd, dir, cmd.OutOrStdout(), "go", args...); err != nil {
 					return err

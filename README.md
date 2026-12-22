@@ -101,22 +101,28 @@ curl localhost:8080/v1/resources/x
 
 ## Use as a module
 
-The scaffold above gives you the full experience — proto pipeline, sample
-service, one-command codegen. But every framework package is also importable
-directly:
+Choose one set of commands. For a new project, start in an empty directory
+and replace `example.com/myservice` with your module path.
 
 ```bash
-go get github.com/yshengliao/gortexa@latest
+go mod init example.com/myservice
+go get github.com/yshengliao/gortexa@v0.29.7
 ```
 
-A minimal app — one h2c port with gRPC health, `/healthz`, `/readyz` — needs no
-code generation at all (unlike the scaffold's sample server above, it wires no
-gateway and no MCP bridge, so only the health endpoints respond until you add
-them). `kernel.New` requires an explicit decision about the governance chain:
-pass `WithInterceptors` to install the eight stages, or `WithoutInterceptors`
-to serve without them. This example takes the second, which is only safe
-because it serves nothing but health on a port you have not exposed — add
-`WithInterceptors` before you register a real service:
+For an existing project, run only the following command next to `go.mod`.
+Skip it if you already use a newer version. Preserve local changes to
+`vendor/` before updating dependencies.
+
+```bash
+go get github.com/yshengliao/gortexa@v0.29.7
+```
+
+Save the example as `main.go` in the new project's root or a fresh directory
+such as `cmd/demo` in an existing project. It serves gRPC health checks,
+`/healthz` and `/readyz` on one h2c port without code generation, a gateway
+or an MCP bridge. Keep this example on a private port. `kernel.New` requires
+an explicit interceptor policy. Switch to `WithInterceptors` to enable the
+eight-stage chain before registering application services.
 
 ```go
 package main
@@ -141,7 +147,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	// Register your own generated gRPC services on app.GRPCServer().
 	app.Health().Register("self", func(context.Context) health.State { return health.Healthy })
 
 	if err := app.Run(ctx); err != nil {
@@ -150,7 +155,22 @@ func main() {
 }
 ```
 
-From there, add what you need — both the AI and the non-AI path are first-class:
+In the directory containing the new `main.go`, fetch the packages it imports.
+
+```bash
+go get .
+```
+
+Return to the module root and review `go.mod` and `go.sum`. If you use
+`vendor/`, refresh it with `go mod vendor` in a clean checkout and inspect
+the diff. Build and test the whole module to catch errors outside the example.
+
+```bash
+go build ./...
+go test ./...
+```
+
+Choose packages to suit your service.
 
 - **Non-AI service**: `config.MustBuild` for layered config, `interceptor.NewSet`
   for the governed chain, `httpcompat` for the grpc-gateway mux, `apperr` for
@@ -209,7 +229,7 @@ new CLI in a separate directory and check its version before migration.
 
 ```sh
 cli_dir=$(mktemp -d)
-GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.6
+GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.7
 export PATH="$cli_dir:$PATH"
 gortexa version
 ```
@@ -218,12 +238,20 @@ gortexa version
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.29.6` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa upgrade --dry-run --to v0.29.7` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
 | `gortexa migrate --dry-run` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
-| `gortexa check` | Check tidy diffs, vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
+| `gortexa check` | Check tidy diffs, build from the module root, run vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
 | `gortexa audit --scan symbol` | Run govulncheck on the selected project. Package and module scans have broader scope than reachable calls. |
 | `gortexa bench --scenario http --out before.txt` | Save raw timings. Compare a subsequent run with `--compare before.txt --ci --report markdown`. |
+
+From v0.29.7, `gortexa check` builds all packages in the selected module
+even when invoked from `cmd/demo`. Run it separately for independent modules.
+If the module has a `vendor/` directory, the build, vet and race tests use
+`-mod=vendor`. A successful `-mod=readonly` build ignores that directory.
+`upgrade` leaves vendored projects to their maintainers. Preserve any local
+vendor changes before regenerating dependencies in a clean checkout.
+Review the diff and run the project's normal build and tests.
 
 Run `upgrade` in the consumer module. Commit or preserve local edits to
 `go.mod` and `go.sum` first, including in a monorepo. Keep a copy of both
@@ -231,14 +259,14 @@ files outside the module if you do not use version control. The two files are
 published separately. If an upgrade is interrupted, restore both from the
 same revision before retrying. Rebuild and test with your deployment tags.
 
-For a new service, `gortexa create shop --framework-version v0.29.6` opts into
+For a new service, `gortexa create shop --framework-version v0.29.7` opts into
 the published module. Plain `create` keeps the embedded framework. For an
 existing scaffold, use a clean Git checkout and the full ID of a trusted,
 unmodified scaffold commit. Keep the original checkout for rollback.
 
 ```sh
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.6 --dry-run
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.6 --out ../shop-next
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.7 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.7 --out ../shop-next
 (cd ../shop-next && gortexa check)
 ```
 

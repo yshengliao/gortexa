@@ -160,7 +160,9 @@ func newUpgradeCmd() *cobra.Command {
 		if fileExists(filepath.Join(root, "kernel", "app.go")) {
 			return errors.New("embedded framework detected; use migrate --dry-run first")
 		}
-		if fileExists(filepath.Join(root, "vendor", "modules.txt")) {
+		if vendored, err := hasVendor(root); err != nil {
+			return err
+		} else if vendored {
 			return errors.New("vendored project: update and verify vendor manually")
 		}
 		from, err := selectedFramework(cmd, root, "")
