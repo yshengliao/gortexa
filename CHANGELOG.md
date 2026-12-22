@@ -11,6 +11,15 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-22
+
+### Added
+
+- Opt-in single-attempt HTTP client with explicit outcome classification and
+  a per-provider circuit breaker. Existing clients retain their defaults.
+- PostgreSQL work leases, version-checked finalisation, status verification
+  and bounded database retries. Applications supply their own table.
+
 ## [0.29.0] - 2026-12-22
 
 ### Added
@@ -458,7 +467,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.1...HEAD
+[0.29.1]: https://github.com/yshengliao/gortexa/compare/v0.29.0...v0.29.1
 [0.29.0]: https://github.com/yshengliao/gortexa/compare/v0.28.12...v0.29.0
 [0.28.12]: https://github.com/yshengliao/gortexa/compare/v0.28.11...v0.28.12
 [0.28.11]: https://github.com/yshengliao/gortexa/compare/v0.28.10...v0.28.11

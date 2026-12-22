@@ -209,7 +209,7 @@ new CLI in a separate directory and check its version before migration.
 
 ```sh
 cli_dir=$(mktemp -d)
-GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.0
+GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.1
 export PATH="$cli_dir:$PATH"
 gortexa version
 ```
@@ -218,7 +218,7 @@ gortexa version
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.29.0` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa upgrade --dry-run --to v0.29.1` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
 | `gortexa migrate --dry-run` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
 | `gortexa check` | Check tidy diffs, vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
@@ -231,14 +231,14 @@ files outside the module if you do not use version control. The two files are
 published separately. If an upgrade is interrupted, restore both from the
 same revision before retrying. Rebuild and test with your deployment tags.
 
-For a new service, `gortexa create shop --framework-version v0.29.0` opts into
+For a new service, `gortexa create shop --framework-version v0.29.1` opts into
 the published module. Plain `create` keeps the embedded framework. For an
 existing scaffold, use a clean Git checkout and the full ID of a trusted,
 unmodified scaffold commit. Keep the original checkout for rollback.
 
 ```sh
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.0 --dry-run
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.0 --out ../shop-next
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.1 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.1 --out ../shop-next
 (cd ../shop-next && gortexa check)
 ```
 
@@ -509,6 +509,41 @@ throughout the patch series.
 | v0.29.4 | Per-instance metrics, audit events and telemetry settings | Bounded route labels, registry isolation, redaction and endpoint validation |
 | v0.29.5 | Optional outbox and fault-injection helpers | Isolated database checks, replay equivalence and redrive after a sink outage |
 | v0.29.6 and later patches | Dependency review and API freeze | Consumer builds, compatibility checks, migration and rollback rehearsal |
+
+### Transaction services in v0.29.1
+
+These APIs are opt-in. Keep existing clients and pool settings for
+ordinary HTTP traffic. Configure one `client.NewSingleAttemptClient` per
+provider, with a positive `Timeout` and `MaxResponseBytes`. Each call uses a
+fresh HTTP/1 connection, without redirects, environment proxies or retries.
+Allow for the extra connection cost. A classifier must explicitly recognise
+a complete reply before returning `Confirmed` or `Rejected`. A dropped reply or
+unrecognised body stays `Unknown`. Reconcile before taking any further action.
+An open circuit returns `NotSent` and `client.ErrCircuitOpen`.
+
+A minimal caller-owned table for `storage.NewLeaseStore` follows.
+
+```sql
+CREATE TABLE work_items (
+  id text PRIMARY KEY,
+  status text NOT NULL DEFAULT 'pending',
+  version bigint NOT NULL DEFAULT 0,
+  due_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  lease_until timestamptz
+);
+CREATE INDEX work_due ON work_items (due_at, id) WHERE status = 'pending';
+```
+
+1. Insert with a permanent, unique ID and call `InitialClaim` in the same
+   transaction. Commit before contacting a provider.
+2. Keep the external call outside `RetryTx`. On a known outcome, use
+   `Finalize` in the same transaction as the domain change. Roll back all
+   changes on any error, including `ErrStaleLease`. Never reset a version.
+3. For unknown outcomes, let `VerifyNext` query provider status after expiry.
+   Return an empty status when evidence is inconclusive. Never resend the
+   original command from this callback. Expiry cannot cancel a remote effect.
+4. To roll back, pause claimers and drain in-flight calls. Preserve pending
+   records for reconciliation. The framework creates and drops no tables.
 
 ### Release acceptance
 
