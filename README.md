@@ -202,17 +202,23 @@ Notes:
 | `gortexa skills install` / `list` | Wire the AI-assist skills into Claude/Codex/Copilot/Antigravity. |
 | `gortexa doctor` | Check the Go toolchain and proto tools. |
 
-### Maintenance commands in the v0.29 development CLI
+### Maintenance commands since v0.29.0
 
-The v0.28.12 binary predates these commands. Build the development CLI to a
-separate path with `go build -o ./bin/gortexa ./cmd/gortexa` after bootstrap.
-Use that binary throughout the following steps.
+If you use a customised CLI, keep it in its current directory. Install the
+new CLI in a separate directory and check its version before migration.
+
+```sh
+cli_dir=$(mktemp -d)
+GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.5
+export PATH="$cli_dir:$PATH"
+gortexa version
+```
 
 | Command | Scope |
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.28.12` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa upgrade --dry-run --to v0.29.5` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
 | `gortexa migrate --dry-run` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
 | `gortexa check` | Check tidy diffs, vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
@@ -225,14 +231,14 @@ files outside the module if you do not use version control. The two files are
 published separately. If an upgrade is interrupted, restore both from the
 same revision before retrying. Rebuild and test with your deployment tags.
 
-For a new service, `gortexa create shop --framework-version v0.28.12` opts into
+For a new service, `gortexa create shop --framework-version v0.29.5` opts into
 the published module. Plain `create` keeps the embedded framework. For an
 existing scaffold, use a clean Git checkout and the full ID of a trusted,
 unmodified scaffold commit. Keep the original checkout for rollback.
 
 ```sh
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.28.12 --dry-run
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.28.12 --out ../shop-next
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.5 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.5 --out ../shop-next
 (cd ../shop-next && gortexa check)
 ```
 
@@ -504,9 +510,9 @@ throughout the patch series.
 | v0.29.5 | Optional outbox and fault-injection helpers | Isolated database checks, replay equivalence and redrive after a sink outage |
 | v0.29.6 and later patches | Dependency review and API freeze | Consumer builds, compatibility checks, migration and rollback rehearsal |
 
-### Transaction services in the v0.29.1 working tree
+### Transaction services in v0.29.1
 
-These opt-in APIs are under test. Keep existing clients and pool settings for
+These APIs are opt-in. Keep existing clients and pool settings for
 ordinary HTTP traffic. Configure one `client.NewSingleAttemptClient` per
 provider, with a positive `Timeout` and `MaxResponseBytes`. Each call uses a
 fresh HTTP/1 connection, without redirects, environment proxies or retries.
@@ -539,9 +545,9 @@ CREATE INDEX work_due ON work_items (due_at, id) WHERE status = 'pending';
 4. To roll back, pause claimers and drain in-flight calls. Preserve pending
    records for reconciliation. The framework creates and drops no tables.
 
-### Tenant commands in the v0.29.2 working tree
+### Tenant commands in v0.29.2
 
-The following packages are opt-in and unreleased. Existing handlers and the
+The following packages are opt-in. Existing handlers and the
 gRPC chain stay unchanged. Use TLS and configure independent secrets per
 service. Keep the idempotency header at its default when combining the two
 middlewares. Enforce the expected content type and resource authorisation
@@ -592,7 +598,7 @@ idempotency key in the transaction that applies the change and reconcile
 unknown provider outcomes before sending anything again. For rollback,
 stop new commands, drain handlers and preserve both domain and replay records.
 
-### Readiness and coordination in the v0.29.3 working tree
+### Readiness and coordination in v0.29.3
 
 Register `health.Workers.Readiness` with the application's health registry.
 Register each required or optional loop once and call `Beat` after a
@@ -622,7 +628,7 @@ The probe cannot predict which server a later transaction will use.
 Before rollback, drain workers and confirm all lock-owning sessions have
 ended. Keep existing readiness checks until the replacement has been tested.
 
-### Application configuration in the v0.29.3 working tree
+### Application configuration in v0.29.3
 
 Use [config/envload](config/envload/example_test.go) for application-owned
 structs. The existing framework loader is unchanged. Tag scalar fields with
@@ -645,7 +651,7 @@ supply `config.DigestCredentials` with an independent random key of at least
 Store the previous settings separately for rollback. A fingerprint cannot
 restore a configuration or prove an instance is authorised.
 
-### Observability in the v0.29.4 working tree
+### Observability in v0.29.4
 
 Create one `sli.New(sli.Config{Routes: []string{"GET /items/{id}"}})`
 per server, check its error and wrap the ServeMux directly with
@@ -676,7 +682,7 @@ The Collector receives both signals on gRPC port 4317 and sends traces to
 Jaeger over OTLP and metrics to its Prometheus exporter. Run
 `make test-monitoring` to check a real trace ID and both RPC statuses.
 
-### Transactional outbox and test fixtures in the v0.29.5 working tree
+### Transactional outbox and test fixtures in v0.29.5
 
 Create a `storage/outbox` store with a pool, an application-owned table,
 positive retry limits, initial and maximum backoff, and a publish timeout
