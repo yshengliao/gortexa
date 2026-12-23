@@ -278,6 +278,10 @@ jobs:
           REDIS_ADDR=$(docker port "$redis" 6379/tcp)
           test -n "$REDIS_ADDR"
           export REDIS_ADDR
+          POSTGRES_TEST_SYSTEM_ID=$(docker compose -f deploy/docker-compose.yaml exec -T postgres \
+            psql -U postgres -d gortexa -XAtq -v ON_ERROR_STOP=1 -c 'SELECT system_identifier FROM pg_catalog.pg_control_system()')
+          [[ "$POSTGRES_TEST_SYSTEM_ID" =~ ^[0-9]+$ ]]
+          export POSTGRES_TEST_SYSTEM_ID POSTGRES_TEST_PORT=5432
           make test-integration
         env:
           # Force the storage and Redis integration tests (fail instead of

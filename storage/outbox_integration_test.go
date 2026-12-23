@@ -123,6 +123,24 @@ func TestTransactionalOutbox(t *testing.T) {
 				dispatch("a", offline)
 			}
 			counts(1, 1)
+			var backlog outbox.Backlog
+			if _, _, fresh := backlog.Snapshot(time.Minute); fresh {
+				t.Fatal("empty sample marked fresh")
+			}
+			if err := backlog.Refresh(ctx, s); err != nil {
+				t.Fatal(err)
+			}
+			if p, k, fresh := backlog.Snapshot(time.Minute); !fresh || p != 1 || k != 1 {
+				t.Fatal("bad sample")
+			}
+			expired, cancelRefresh := context.WithCancel(ctx)
+			cancelRefresh()
+			if backlog.Refresh(expired, s) == nil {
+				t.Fatal("cancelled refresh succeeded")
+			}
+			if p, k, fresh := backlog.Snapshot(0); fresh || p != 1 || k != 1 {
+				t.Fatal("stale counts lost")
+			}
 			if ids, err := s.Parked(ctx, 10); err != nil || !slices.Equal(ids, []string{"a"}) {
 				t.Fatal(ids, err)
 			}

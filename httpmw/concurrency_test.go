@@ -103,3 +103,45 @@ func BenchmarkConcurrencyLimit(b *testing.B) {
 		})
 	}
 }
+
+func TestCustomRecovery(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for _, mode := range []string{"valid", "panic", "invalid", "oversize", "committed"} {
+		t.Run(mode, func(t *testing.T) {
+			called := false
+			w := httptest.NewRecorder()
+			h := httpmw.FreshRequestID(httpmw.RecoverWithJSON(log, func(id string) []byte {
+				called = true
+				if id == "" || id != w.Header().Get("X-Request-ID") {
+					t.Fatal("request id")
+				}
+				switch mode {
+				case "panic":
+					panic("private")
+				case "invalid":
+					return []byte("private")
+				case "oversize":
+					return []byte(strings.Repeat(" ", 65536) + "{}")
+				}
+				return []byte(`{"public":"unavailable"}`)
+			})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Set-Cookie", "private")
+				if mode == "committed" {
+					w.WriteHeader(204)
+				}
+				panic("private")
+			})))
+			if mode == "committed" {
+				defer func() {
+					if recover() != http.ErrAbortHandler || called || w.Code != 204 {
+						t.Fatal("committed response")
+					}
+				}()
+			}
+			h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+			if !called || w.Code != 500 || !json.Valid(w.Body.Bytes()) || w.Header().Get("Set-Cookie") != "" || strings.Contains(w.Body.String(), "private") || (mode == "valid") != strings.Contains(w.Body.String(), `"public"`) {
+				t.Fatal("invalid recovery")
+			}
+		})
+	}
+}

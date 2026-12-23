@@ -31,6 +31,23 @@ func (k LockKey) id() (int64, error) {
 	return int64(binary.BigEndian.Uint64(digest[:8])), nil
 }
 
+// LockTx waits for the PostgreSQL bigint advisory lock in an existing
+// transaction. The earlier of ctx's deadline and wait bounds the attempt.
+// The caller owns the transaction and must roll it back on error. Cancellation
+// can abort the statement or close the connection. A successful lock lasts
+// until the transaction ends, not just until wait elapses.
+func LockTx(ctx context.Context, tx pgx.Tx, id int64, wait time.Duration) error {
+	if tx == nil || wait <= 0 {
+		return errors.New("pglock: transaction and positive wait required")
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	if _, err := tx.Exec(ctx, "SELECT pg_catalog.pg_advisory_xact_lock($1::bigint)", id); err != nil {
+		return fmt.Errorf("pglock: wait for transaction lock: %w", err)
+	}
+	return ctx.Err()
+}
+
 // RunTx attempts one transaction-scoped lock. A busy key returns false,nil.
 // The transaction ends before the connection returns to the pool.
 func RunTx(ctx context.Context, pool *pgxpool.Pool, key LockKey, fn func(pgx.Tx) error) (bool, error) {

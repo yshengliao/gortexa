@@ -7,9 +7,11 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/propagation"
@@ -51,6 +53,14 @@ type AttemptConfig struct {
 	Cooldown         time.Duration
 }
 
+// BreakerPolicy applies to a single provider. Neutral must be safe for
+// concurrent use. It may exclude a complete business reply from breaker
+// accounting without changing Outcome. It cannot mask 429, 5xx or I/O errors.
+type BreakerPolicy struct {
+	HalfOpenMaxConcurrent int // Zero allows a single probe.
+	Neutral               func(status int, outcome Outcome) bool
+}
+
 // SingleAttemptClient sends requests over fresh HTTP/1 connections. Use a
 // separate client for each provider to isolate failure counts.
 type SingleAttemptClient struct {
@@ -60,11 +70,20 @@ type SingleAttemptClient struct {
 }
 
 func NewSingleAttemptClient(cfg AttemptConfig) (*SingleAttemptClient, error) {
+	return NewSingleAttemptClientWithBreaker(cfg, BreakerPolicy{})
+}
+
+// NewSingleAttemptClientWithBreaker configures admission during recovery and
+// the handling of inconclusive responses. The zero policy keeps the defaults.
+func NewSingleAttemptClientWithBreaker(cfg AttemptConfig, policy BreakerPolicy) (*SingleAttemptClient, error) {
 	if cfg.Timeout <= 0 || cfg.MaxResponseBytes <= 0 || cfg.MaxResponseBytes == math.MaxInt64 {
 		return nil, errors.New("positive timeout and bounded response size required")
 	}
 	if cfg.FailureThreshold < 0 || cfg.Cooldown < 0 || (cfg.FailureThreshold == 0) != (cfg.Cooldown == 0) {
 		return nil, errors.New("configure both failure threshold and cooldown")
+	}
+	if policy.HalfOpenMaxConcurrent < 0 || (cfg.FailureThreshold == 0 && (policy.Neutral != nil || policy.HalfOpenMaxConcurrent != 0)) {
+		return nil, errors.New("invalid policy for outbound circuit")
 	}
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
@@ -74,7 +93,19 @@ func NewSingleAttemptClient(cfg AttemptConfig) (*SingleAttemptClient, error) {
 	tr := &http.Transport{Protocols: protocols, DisableKeepAlives: true, DisableCompression: true,
 		DialContext:         (&net.Dialer{Timeout: cfg.Timeout}).DialContext,
 		TLSHandshakeTimeout: cfg.Timeout, MaxResponseHeaderBytes: 1 << 20}
-	return &SingleAttemptClient{config: cfg, transport: tr}, nil
+	return &SingleAttemptClient{config: cfg, transport: tr, breaker: attemptBreaker{policy: policy}}, nil
+}
+
+// Preflight returns ErrCircuitOpen if a call would be refused now. It does
+// not reserve a probe slot. Do checks admission again before sending.
+func (c *SingleAttemptClient) Preflight() error {
+	b := &c.breaker
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.available() {
+		return ErrCircuitOpen
+	}
+	return nil
 }
 
 func validAttempt(r *http.Request) bool {
@@ -124,14 +155,22 @@ func (c *SingleAttemptClient) Do(req *http.Request) (AttemptResult, error) {
 	if err := parent.Err(); err != nil {
 		return reject(err)
 	}
-	gen, ok := c.breaker.begin(c.config)
+	ticket, ok := c.breaker.begin(c.config)
 	if !ok {
 		return reject(ErrCircuitOpen)
 	}
 	result := neutral
-	defer func() { c.breaker.finish(c.config, gen, result) }()
+	defer func() { c.breaker.finish(c.config, ticket, result) }()
 	ctx, cancel := context.WithTimeout(parent, c.config.Timeout)
 	defer cancel()
+	// Our fixed HTTP/1 transport calls GotConn before it can write, after
+	// address selection and TLS. Never infer non-delivery from a failed
+	// individual dial: another address may already have won the race.
+	var acquiring, acquired atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn: func(string) { acquiring.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) { acquired.Store(true) },
+	})
 	r := req.Clone(ctx)
 	if r.Header == nil {
 		r.Header = make(http.Header)
@@ -154,6 +193,9 @@ func (c *SingleAttemptClient) Do(req *http.Request) (AttemptResult, error) {
 	}
 	if err != nil {
 		res.Body = nil
+		if resp == nil && acquiring.Load() && !acquired.Load() {
+			res.Outcome = NotSent
+		}
 		if parent.Err() != nil {
 			return res, parent.Err()
 		}
@@ -178,6 +220,9 @@ func (c *SingleAttemptClient) Do(req *http.Request) (AttemptResult, error) {
 			res.Outcome = o
 		}
 	}
+	if skip := c.breaker.policy.Neutral; result == healthy && skip != nil && skip(res.StatusCode, res.Outcome) {
+		result = neutral
+	}
 	return res, nil
 }
 
@@ -191,50 +236,65 @@ const (
 
 type attemptBreaker struct {
 	mu         sync.Mutex
+	policy     BreakerPolicy
 	generation uint64
 	failures   int
 	until      time.Time
-	probing    bool
+	probes     int
 }
 
-func (b *attemptBreaker) begin(cfg AttemptConfig) (uint64, bool) {
+type attemptTicket struct {
+	generation uint64
+	probe      bool
+}
+
+// The caller holds mu. Count slow probes even across generation changes.
+func (b *attemptBreaker) available() bool {
+	return b.until.IsZero() || (!time.Now().Before(b.until) && b.probes < max(1, b.policy.HalfOpenMaxConcurrent))
+}
+
+func (b *attemptBreaker) begin(cfg AttemptConfig) (attemptTicket, bool) {
 	if cfg.FailureThreshold == 0 {
-		return 0, true
+		return attemptTicket{}, true
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.until.IsZero() {
-		if b.probing || time.Now().Before(b.until) {
-			return 0, false
-		}
-		b.probing = true
+	if !b.available() {
+		return attemptTicket{}, false
 	}
-	return b.generation, true
+	ticket := attemptTicket{b.generation, !b.until.IsZero()}
+	if ticket.probe {
+		b.probes++
+	}
+	return ticket, true
 }
 
-func (b *attemptBreaker) finish(cfg AttemptConfig, gen uint64, result attemptHealth) {
+func (b *attemptBreaker) finish(cfg AttemptConfig, ticket attemptTicket, result attemptHealth) {
 	if cfg.FailureThreshold == 0 {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if gen != b.generation {
+	// The first conclusive probe decides. Slower probes may only return
+	// their own slot once the circuit has changed generation.
+	if ticket.probe {
+		b.probes--
+	}
+	if ticket.generation != b.generation {
 		return
 	}
-	probe := b.probing
-	b.probing = false
 	switch result {
 	case neutral:
 		return
 	case healthy:
 		b.failures = 0
-		if probe {
+		if ticket.probe {
 			b.generation++
 			b.until = time.Time{}
 		}
 	case failed:
 		b.failures++
-		if probe || b.failures >= cfg.FailureThreshold {
+		if ticket.probe || b.failures >= cfg.FailureThreshold {
 			b.generation++
 			b.until = time.Now().Add(cfg.Cooldown)
 		}

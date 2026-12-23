@@ -107,6 +107,10 @@ func Fingerprint(r *http.Request, b []byte) ([32]byte, error) {
 
 func final(status int) bool { return status >= 200 && status < 300 || status >= 400 && status < 500 }
 
+// StatusHeader distinguishes a temporary in-flight response from an accepted
+// handler receipt. Neither status confirms an external side effect.
+const StatusHeader = "Idempotency-Status"
+
 const ReplayHeader = "Idempotency-Replayed"
 
 // ReplayHeaders filters credentials and other response-specific metadata on
@@ -124,6 +128,23 @@ func ReplayHeaders(h http.Header) http.Header {
 // Middleware is for bounded, non-streaming responses. Place it inside
 // authentication and authorisation. Keep the handler deadline below Lease.
 func Middleware(c Config) (func(http.Handler) http.Handler, error) {
+	return middleware(c, false)
+}
+
+// ReceiptMiddleware maps InFlight to an empty 202 with Retry-After,
+// Idempotency-Status: in-flight, and
+// Mismatch to 409. A handler's own 202 is an accepted receipt, replayed
+// for TTL even when Final would discard it. Include a stable identifier in
+// its body and query progress separately. Commit the domain key and receipt
+// with the state change: leases and replay entries can expire.
+func ReceiptMiddleware(c Config) (func(http.Handler) http.Handler, error) {
+	if final := c.Final; final != nil {
+		c.Final = func(status int) bool { return status == http.StatusAccepted || final(status) }
+	}
+	return middleware(c, true)
+}
+
+func middleware(c Config, receipts bool) (func(http.Handler) http.Handler, error) {
 	if c.Header == "" {
 		c.Header = "Idempotency-Key"
 	}
@@ -174,9 +195,19 @@ func Middleware(c Config) (func(http.Handler) http.Handler, error) {
 			switch res.State {
 			case InFlight:
 				w.Header().Set("Retry-After", "1")
-				command.Fail(w, r, 409)
+				if receipts {
+					w.Header().Set("Cache-Control", "no-store")
+					w.Header().Set(StatusHeader, "in-flight")
+					w.WriteHeader(http.StatusAccepted)
+				} else {
+					command.Fail(w, r, 409)
+				}
 			case Mismatch:
-				command.Fail(w, r, 422)
+				if receipts {
+					command.Fail(w, r, 409)
+				} else {
+					command.Fail(w, r, 422)
+				}
 			case Completed:
 				resp := res.Response
 				if resp.Status < 200 || resp.Status > 599 || int64(len(resp.Body)) > c.MaxResponseBytes {
@@ -186,6 +217,9 @@ func Middleware(c Config) (func(http.Handler) http.Handler, error) {
 				for k, v := range ReplayHeaders(resp.Header) {
 					w.Header()[k] = v
 				}
+				if receipts && resp.Status == http.StatusAccepted {
+					w.Header().Set(StatusHeader, "accepted")
+				}
 				w.Header().Set(ReplayHeader, "true")
 				w.WriteHeader(resp.Status)
 				_, _ = w.Write(resp.Body)
@@ -194,7 +228,7 @@ func Middleware(c Config) (func(http.Handler) http.Handler, error) {
 					command.Fail(w, r, 503)
 					return
 				}
-				c.execute(w, r, next, res.Claim)
+				c.execute(w, r, next, res.Claim, receipts)
 			default:
 				command.Fail(w, r, 503)
 			}
@@ -204,7 +238,7 @@ func Middleware(c Config) (func(http.Handler) http.Handler, error) {
 
 // Buffer until ownership has been checked and the decision is durable.
 // Panic and overflow leave the claim in flight until the lease expires.
-func (c Config) execute(w http.ResponseWriter, r *http.Request, next http.Handler, claim Claim) {
+func (c Config) execute(w http.ResponseWriter, r *http.Request, next http.Handler, claim Claim, receipts bool) {
 	buf := &capture{header: w.Header().Clone(), remaining: c.MaxResponseBytes}
 	next.ServeHTTP(buf, r)
 	if buf.overflow {
@@ -229,6 +263,12 @@ func (c Config) execute(w http.ResponseWriter, r *http.Request, next http.Handle
 	clear(w.Header())
 	for k, v := range buf.sent {
 		w.Header()[k] = v
+	}
+	if receipts {
+		w.Header().Del(StatusHeader)
+		if buf.status == http.StatusAccepted {
+			w.Header().Set(StatusHeader, "accepted")
+		}
 	}
 	w.Header().Del(ReplayHeader)
 	w.WriteHeader(buf.status)

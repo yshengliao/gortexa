@@ -78,6 +78,57 @@ func TestMaintenanceRefusals(t *testing.T) {
 	}
 }
 
+func TestUpgradeWithoutGo(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFixture(t, "go.mod", "module example.org/shop\n")
+	// A checkout with neither go nor git must diagnose the toolchain first.
+	if err := os.Mkdir(".git", 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if _, err := invokeCLI(t, "upgrade", "--dry-run"); err == nil || err.Error() != "go toolchain not found on PATH" {
+		t.Fatalf("unexpected toolchain diagnostic: %v", err)
+	}
+}
+
+func TestUpgradeMissingSibling(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "shop")
+	const mod = `module example.org/shop
+
+go 1.27.0
+
+require (
+	github.com/yshengliao/gortexa v0.29.9
+	example.org/extra v0.0.0
+)
+
+replace (
+	example.org/extra => "../shared source"
+)
+`
+	writeFixture(t, filepath.Join(root, "go.mod"), mod)
+	t.Chdir(root)
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOPROXY", "off")
+	writeFixture(t, "shop.go", "package shop\nimport _ \"example.org/extra\"\n")
+	for _, exists := range []bool{false, true} {
+		if exists {
+			writeFixture(t, "../shared source/go.mod", "module example.org/extra\n")
+		}
+		// An unavailable target keeps the failure offline even when the sibling exists.
+		_, err := invokeCLI(t, "upgrade", "--dry-run", "--to", "v0.0.999999")
+		if err == nil || strings.Contains(err.Error(), "sibling") == exists {
+			t.Fatalf("sibling exists=%v: %v", exists, err)
+		}
+		if data, err := os.ReadFile("go.mod"); err != nil || string(data) != mod {
+			t.Fatalf("changed module: %q, %v", data, err)
+		}
+		if _, err := os.Stat("go.sum"); !os.IsNotExist(err) {
+			t.Fatal("created go.sum")
+		}
+	}
+}
+
 func TestUpgradeStaging(t *testing.T) {
 	for _, mode := range []string{"preview", "build-error", "test-error", "wrong-version", "concurrent-edit", "apply"} {
 		t.Run(mode, func(t *testing.T) {

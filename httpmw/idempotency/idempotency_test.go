@@ -176,3 +176,76 @@ func BenchmarkFingerprint(b *testing.B) {
 		}
 	}
 }
+
+type receipts struct {
+	probe
+	reserved bool
+	key      idempotency.Key
+	fp       [32]byte
+}
+
+func (s *receipts) Begin(_ context.Context, k idempotency.Key, fp [32]byte, _ time.Duration) (idempotency.Result, error) {
+	switch {
+	case !s.reserved:
+		s.reserved, s.key, s.fp = true, k, fp
+		return idempotency.Result{State: idempotency.New, Claim: idempotency.Claim{Key: k}}, nil
+	case k != s.key || fp != s.fp:
+		return idempotency.Result{State: idempotency.Mismatch}, nil
+	case s.completes > 0:
+		return idempotency.Result{State: idempotency.Completed, Response: s.response}, nil
+	default:
+		return idempotency.Result{State: idempotency.InFlight}, nil
+	}
+}
+
+func TestReceiptStates(t *testing.T) {
+	t.Run("default", func(t *testing.T) { testReceipt(t, nil) })
+	t.Run("custom", func(t *testing.T) { testReceipt(t, func(status int) bool { return status == 200 }) })
+}
+
+func testReceipt(t *testing.T, final func(int) bool) {
+	s := new(receipts)
+	c := cfg(s)
+	c.Fingerprint = func(_ *http.Request, body []byte) ([32]byte, error) {
+		return [32]byte{body[0]}, nil
+	}
+	c.Final = final
+	mw, err := idempotency.ReceiptMiddleware(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	var h http.Handler
+	send := func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		r.Header.Set("Idempotency-Key", "key")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	h = mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		if calls > 1 {
+			t.Fatal("command repeated")
+		}
+		if pending := send("a2"); pending.Code != 202 || pending.Header().Get(idempotency.StatusHeader) != "in-flight" || pending.Header().Get("Retry-After") != "1" || pending.Body.Len() != 0 {
+			t.Fatalf("pending: %+v", pending)
+		}
+		if mismatch := send("b1"); mismatch.Code != 409 {
+			t.Fatalf("mismatch: %+v", mismatch)
+		}
+		w.Header().Set(idempotency.StatusHeader, "in-flight")
+		w.WriteHeader(202)
+		_, _ = io.WriteString(w, "id42")
+	}))
+	first := send("a1")
+	again := send("a3")
+	if calls != 1 || s.completes != 1 || s.abandons != 0 || first.Code != 202 || again.Code != 202 ||
+		first.Header().Get(idempotency.StatusHeader) != "accepted" || again.Header().Get(idempotency.StatusHeader) != "accepted" ||
+		again.Header().Get(idempotency.ReplayHeader) != "true" || first.Body.String() != "id42" || again.Body.String() != "id42" {
+		t.Fatal(first, again, s)
+	}
+	if mismatch := send("b1"); mismatch.Code != 409 || strings.Contains(mismatch.Body.String(), "id42") {
+		t.Fatalf("mismatch: %+v", mismatch)
+	}
+}

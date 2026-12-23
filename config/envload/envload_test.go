@@ -80,6 +80,40 @@ func TestAtomicErrors(t *testing.T) {
 		})
 	}
 }
+func TestEmptyAsUnset(t *testing.T) {
+	var dst struct {
+		Host  string        `env:"HOST"`
+		Other string        `env:"OTHER"`
+		Port  uint16        `env:"PORT" default:"5432"`
+		Token config.Secret `env:"TOKEN"`
+	}
+	values := map[string]string{"APP_HOST": "", "APP_OTHER": "", "APP_PORT": "", "Legacy": "backup"}
+	opts := []envload.Option{
+		envload.WithPrefix("APP_"),
+		envload.WithLookup(func(k string) (string, bool) { v, ok := values[k]; return v, ok }),
+		envload.WithAlias("APP_HOST", "Legacy"),
+		envload.WithEmptyAsUnset("APP_HOST", "APP_PORT"),
+	}
+	report, err := envload.Load(&dst, opts...)
+	if err != nil || dst.Host != "backup" || dst.Port != 5432 || dst.Other != "" ||
+		!reflect.DeepEqual(report.Overrides(), []string{"APP_OTHER", "Legacy"}) {
+		t.Fatal(report, err)
+	}
+	values["APP_HOST"] = " "
+	if _, err := envload.Load(&dst, opts...); err != nil || dst.Host != " " {
+		t.Fatal("whitespace must not fall back", err)
+	}
+	for _, key := range []string{"HOST", "APP_TOKEN", "Legacy"} {
+		if _, err := envload.Load(&dst, append(opts, envload.WithEmptyAsUnset(key))...); err == nil {
+			t.Fatalf("accepted invalid or credential key %q", key)
+		}
+	}
+	var groupErr *envload.GroupError
+	if _, err := envload.Load(&dst, append(opts, envload.WithGroup("APP_HOST", "APP_PORT"))...); !errors.As(err, &groupErr) {
+		t.Fatal("accepted mixed sources", err)
+	}
+}
+
 func TestEmptyPrefixAndGroups(t *testing.T) {
 	type pair struct {
 		X int `env:"X" default:"1"`

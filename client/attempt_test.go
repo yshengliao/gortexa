@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -191,5 +193,86 @@ func TestSingleAttemptMidFlightCancellation(t *testing.T) {
 		if !errors.Is(err, context.Canceled) || res.Outcome != client.Unknown || req.Header.Get("Traceparent") != "spoofed" {
 			t.Fatal(res, err)
 		}
+	}
+}
+
+func TestPreConnectionFailure(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("unexpected request")
+	}))
+	s.Close()
+	c, err := client.NewSingleAttemptClient(attemptConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		res, err := c.Do(post(t.Context(), s.URL))
+		if !errors.Is(err, client.ErrAttemptFailed) || res.Outcome != client.NotSent {
+			t.Fatalf("refused dial: %+v, %v", res, err)
+		}
+	}
+	if err := c.Preflight(); !errors.Is(err, client.ErrCircuitOpen) {
+		t.Fatal("dial errors should still count against provider health")
+	}
+}
+
+func TestNeutralReplyPreservesFailures(t *testing.T) {
+	cfg := attemptConfig()
+	policy := client.BreakerPolicy{Neutral: func(status int, outcome client.Outcome) bool {
+		return outcome == client.Unknown
+	}}
+	if _, err := client.NewSingleAttemptClientWithBreaker(client.AttemptConfig{Timeout: time.Second, MaxResponseBytes: 1}, policy); err == nil {
+		t.Fatal("policy on disabled circuit")
+	}
+	if _, err := client.NewSingleAttemptClientWithBreaker(cfg, client.BreakerPolicy{HalfOpenMaxConcurrent: -1}); err == nil {
+		t.Fatal("negative probe budget")
+	}
+	c, err := client.NewSingleAttemptClientWithBreaker(cfg, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/busy":
+			w.WriteHeader(429)
+		case "/failure":
+			w.WriteHeader(500)
+		default:
+			w.WriteHeader(200)
+		}
+	}))
+	defer s.Close()
+	for _, path := range []string{"/failure", "/unknown", "/unknown", "/busy"} {
+		if c.Preflight() != nil {
+			t.Fatal("unexpected open circuit")
+		}
+		if result, err := c.Do(post(t.Context(), s.URL+path)); err != nil || result.Outcome != client.Unknown {
+			t.Fatal(result, err)
+		}
+	}
+	if c.Preflight() != client.ErrCircuitOpen {
+		t.Fatal("neutral responses cleared prior health evidence")
+	}
+}
+
+func TestSingleAttemptHandshakeFailure(t *testing.T) {
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("handler reached without a trusted certificate")
+	}))
+	s.Config.ErrorLog = log.New(io.Discard, "", 0)
+	s.StartTLS()
+	defer s.Close()
+	c, err := client.NewSingleAttemptClient(attemptConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var connected, acquired atomic.Bool
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+		ConnectDone: func(_, _ string, err error) { connected.Store(err == nil) },
+		GotConn:     func(httptrace.GotConnInfo) { acquired.Store(true) },
+	})
+	res, err := c.Do(post(ctx, s.URL))
+	if !errors.Is(err, client.ErrAttemptFailed) || res.Outcome != client.NotSent || !connected.Load() || acquired.Load() {
+		t.Fatalf("TLS handshake: %+v, %v", res, err)
 	}
 }

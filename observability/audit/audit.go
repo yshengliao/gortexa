@@ -66,12 +66,37 @@ func Record(ctx context.Context, logger *slog.Logger, e Event) error {
 // and sink failures without disclosing sink details. It does not flush, retry or
 // guarantee durable storage. A failed write may already have emitted bytes.
 func Write(ctx context.Context, dst io.Writer, e Event) error {
+	return write(ctx, dst, e, "")
+}
+
+// WriteScoped adds a role derived from the verified principal and a permission
+// name from the application's authorisation policy. Never pass a request
+// field as permission. Use Write for anonymous authentication denials.
+func WriteScoped(ctx context.Context, dst io.Writer, e Event, permission string) error {
+	if !identifier(permission) {
+		return errInvalid
+	}
+	return write(ctx, dst, e, permission)
+}
+
+func write(ctx context.Context, dst io.Writer, e Event, permission string) error {
 	if dst == nil {
 		return errors.New("audit: nil writer")
 	}
 	attrs, err := attributes(ctx, e)
 	if err != nil {
 		return err
+	}
+	if permission != "" {
+		p, ok := signature.FromContext(ctx)
+		if !ok {
+			return errInvalid
+		}
+		role := "tenant"
+		if p.IsOperator() {
+			role = "operator"
+		}
+		attrs = append(attrs, slog.String("role", role), slog.String("permission", permission))
 	}
 	r := slog.NewRecord(time.Now(), slog.LevelInfo, "audit", 0)
 	r.AddAttrs(attrs...)

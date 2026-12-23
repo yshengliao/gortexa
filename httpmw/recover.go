@@ -2,6 +2,7 @@ package httpmw
 
 import (
 	"bufio"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
@@ -16,16 +17,32 @@ import (
 // Once a response is committed, abort it rather than append a second body.
 // Neither the panic value nor a request dump is safe for logs.
 func Recover(log *slog.Logger) func(http.Handler) http.Handler {
-	return recovery(log, false)
+	return recovery(log, false, nil)
 }
 
 // RecoverJSON uses the client-safe error envelope for uncommitted panics.
 // It has the same abort and logging behaviour as Recover.
 func RecoverJSON(log *slog.Logger) func(http.Handler) http.Handler {
-	return recovery(log, true)
+	return recovery(log, true, nil)
 }
 
-func recovery(log *slog.Logger, jsonBody bool) func(http.Handler) http.Handler {
+// RecoverWithJSON lets an application encode a public 500 response using
+// only the request ID. The callback must be safe for concurrent use. An
+// invalid response or a panic falls back to the standard envelope.
+func RecoverWithJSON(log *slog.Logger, encode func(requestID string) []byte) func(http.Handler) http.Handler {
+	return recovery(log, true, encode)
+}
+
+func publicJSON(encode func(string) []byte, id string) []byte {
+	defer func() { _ = recover() }()
+	b := encode(id)
+	if len(b) > 64<<10 || !json.Valid(b) {
+		return nil
+	}
+	return b
+}
+
+func recovery(log *slog.Logger, jsonBody bool, encode func(string) []byte) func(http.Handler) http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -47,6 +64,15 @@ func recovery(log *slog.Logger, jsonBody bool) func(http.Handler) http.Handler {
 					clear(w.Header())
 					if id != "" {
 						w.Header().Set("X-Request-ID", id)
+					}
+					if encode != nil {
+						if b := publicJSON(encode, id); b != nil {
+							w.Header().Set("Content-Type", "application/json")
+							w.Header().Set("Cache-Control", "no-store")
+							w.WriteHeader(http.StatusInternalServerError)
+							_, _ = w.Write(b)
+							return
+						}
 					}
 					if jsonBody {
 						command.Fail(w, r, http.StatusInternalServerError)
