@@ -120,3 +120,40 @@ func BenchmarkSLI(b *testing.B) {
 		})
 	}
 }
+
+func TestFailureReasons(t *testing.T) {
+	for _, names := range [][]string{nil, {"bad\nlabel"}, {"other"}, {"x", "x"}, make([]string, 33)} {
+		if _, err := sli.NewWithFailureReasons(sli.Config{}, names...); err == nil {
+			t.Fatal("invalid reason list accepted")
+		}
+	}
+	labels := []string{"replay", "unavailable"}
+	r, err := sli.NewWithFailureReasons(sli.Config{}, labels...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels[0] = "private"
+	var wg sync.WaitGroup
+	for i := range 50 {
+		wg.Go(func() {
+			r.RecordFailure("replay")
+			r.RecordFailure(fmt.Sprint("private", i))
+			_ = scrape(r)
+		})
+	}
+	wg.Wait()
+	out := scrape(r)
+	for _, reason := range []string{"replay", "other"} {
+		if !strings.Contains(out, "gortexa_http_failures_total{reason=\""+reason+"\"} 50\n") {
+			t.Fatal(out)
+		}
+	}
+	if strings.Contains(out, "private") {
+		t.Fatal("untrusted label")
+	}
+	plain := registry(t, sli.Config{})
+	plain.RecordFailure("replay")
+	if strings.Contains(scrape(plain), "gortexa_http_failures_total") {
+		t.Fatal("unexpected metric")
+	}
+}

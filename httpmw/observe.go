@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/felixge/httpsnoop"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -17,16 +18,38 @@ import (
 // RequestID accepts one safe X-Request-ID or mints a fresh ID. Read it
 // through RequestIDFrom rather than trusting the raw request header.
 func RequestID(next http.Handler) http.Handler {
+	return requestID(next, false)
+}
+
+// FreshRequestID replaces the incoming ID at a trust boundary. The handler,
+// response and context all receive the same fresh ID.
+func FreshRequestID(next http.Handler) http.Handler {
+	return requestID(next, true)
+}
+
+func requestID(next http.Handler, fresh bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ids := r.Header.Values("X-Request-ID")
 		var id string
-		if len(ids) == 1 && requestid.Valid(ids[0]) {
+		if !fresh && len(ids) == 1 && requestid.Valid(ids[0]) {
 			id = ids[0]
 		} else {
 			id = requestid.New()
 		}
 		w.Header().Set("X-Request-ID", id)
 		inner := r.WithContext(requestid.With(r.Context(), id))
+		if fresh {
+			inner.Header = r.Header.Clone()
+			if inner.Header == nil {
+				inner.Header = make(http.Header)
+			}
+			for k := range inner.Header {
+				if strings.EqualFold(k, "X-Request-ID") {
+					delete(inner.Header, k)
+				}
+			}
+			inner.Header.Set("X-Request-ID", id)
+		}
 		// Preserve net/http's cleanup of multipart files across the copy.
 		defer func() {
 			if inner.MultipartForm != nil {

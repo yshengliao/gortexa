@@ -11,6 +11,25 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.29.10] - 2026-12-23
+
+### Added
+
+- Opt in to signed nonces with `signature.SignV2`, `NewV2` and a shared
+  `ReplayGuard`. The PostgreSQL implementation requires an application
+  migration. Existing v1 signatures and constructors remain unchanged.
+- Adapt trusted verifiers with `signature.FromVerifier`. Count v2 denials
+  through `OnFailure` and optional bounded SLI failure counters.
+- Add `httpmw.FreshRequestID`, `ConcurrencyLimit` and `RecoverJSON` for HTTP
+  ingress. The existing request ID and empty 500 defaults are unchanged.
+
+### Upgrade
+
+- Deploy the nonce table, then the v2 route and clients. Rebuild and sign
+  each allowed retry with a fresh nonce and the same idempotency key.
+  Disable legacy access to protected operations. Drain traffic before
+  rollback and retain nonce rows and receipts. See [the guide](README.md#signed-attempts-with-replay-protection-v02910).
+
 ## [0.29.9] - 2026-12-23
 
 ### Added
@@ -555,7 +574,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.9...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.10...HEAD
+[0.29.10]: https://github.com/yshengliao/gortexa/compare/v0.29.9...v0.29.10
 [0.29.9]: https://github.com/yshengliao/gortexa/compare/v0.29.8...v0.29.9
 [0.29.8]: https://github.com/yshengliao/gortexa/compare/v0.29.7...v0.29.8
 [0.29.7]: https://github.com/yshengliao/gortexa/compare/v0.29.6...v0.29.7

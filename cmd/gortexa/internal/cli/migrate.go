@@ -24,7 +24,7 @@ var runtimeDirs = []string{"apperr", "auth", "cache", "client", "config", "healt
 // descendants would redirect application-defined imports to the upstream module.
 var runtimeSubpackages = []string{
 	"config/envload", "observability/sli", "observability/audit",
-	"httpmw/signature", "httpmw/idempotency", "httpmw/idempotency/pgstore",
+	"httpmw/signature", "httpmw/signature/pgreplay", "httpmw/idempotency", "httpmw/idempotency/pgstore",
 	"storage/outbox", "testutil/pgtest", "testutil/commandtest",
 	"storage/pghealth", "storage/pglock",
 }

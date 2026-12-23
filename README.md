@@ -61,7 +61,7 @@ In an empty directory, run `bash --noprofile --norc` on its own first. A failed 
 
 ```bash
 set -euo pipefail
-GORTEXA_VERSION="v0.29.9"
+GORTEXA_VERSION="v0.29.10"
 export GOTOOLCHAIN=auto
 work=$(mktemp -d "$HOME/gortexa.XXXXXXXX")
 git clone --depth 1 --branch "$GORTEXA_VERSION" https://github.com/yshengliao/gortexa.git "$work/src"
@@ -69,7 +69,7 @@ git -C "$work/src" rev-parse HEAD
 cat "$work/src/install.sh"
 ```
 
-Compare the commit with the [release tag](https://github.com/yshengliao/gortexa/tree/v0.29.9) and review the installer before continuing. It checks the local tag and tool manifests. Its Go proxy settings apply only to the installer process. It leaves persistent Go settings alone. The installer uses proxy.golang.org with direct fallback and sum.golang.org. If policy requires an internal mirror, replace the installer step with `go -C "$work/src/tools" install tool` under your approved Go settings.
+Compare the commit with the [release tag](https://github.com/yshengliao/gortexa/tree/v0.29.10) and review the installer before continuing. It checks the local tag and tool manifests. Its Go proxy settings apply only to the installer process. It leaves persistent Go settings alone. The installer uses proxy.golang.org with direct fallback and sum.golang.org. If policy requires an internal mirror, replace the installer step with `go -C "$work/src/tools" install tool` under your approved Go settings.
 
 ```bash
 mkdir "$work/bin"
@@ -119,13 +119,13 @@ and replace `example.com/myservice` with your module path.
 
 ```bash
 go mod init example.com/myservice
-go get github.com/yshengliao/gortexa@v0.29.9
+go get github.com/yshengliao/gortexa@v0.29.10
 ```
 
-Use this command only to add Gortexa for the first time. For an existing dependency, preview `gortexa upgrade --dry-run --to v0.29.9` instead. If you vendor dependencies, save local edits, run `go mod vendor` in a clean copy after adding imports and review the diff.
+Use this command only to add Gortexa for the first time. For an existing dependency, preview `gortexa upgrade --dry-run --to v0.29.10` instead. If you vendor dependencies, save local edits, run `go mod vendor` in a clean copy after adding imports and review the diff.
 
 ```bash
-go get github.com/yshengliao/gortexa@v0.29.9
+go get github.com/yshengliao/gortexa@v0.29.10
 ```
 
 Save the example as `main.go` in the new project's root or a fresh directory
@@ -246,7 +246,7 @@ new CLI in a separate directory and check its version before migration.
 
 ```sh
 cli_dir=$(mktemp -d) || exit 1
-GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.9
+GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.10
 export PATH="$cli_dir:$PATH"
 gortexa version
 ```
@@ -255,8 +255,8 @@ gortexa version
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.29.9` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
-| `gortexa migrate --dry-run --to v0.29.9` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
+| `gortexa upgrade --dry-run --to v0.29.10` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa migrate --dry-run --to v0.29.10` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
 | `gortexa check` | Check tidy diffs, build from the module root, run vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
 | `gortexa audit --scan symbol` | Run govulncheck on the selected project. Package and module scans have broader scope than reachable calls. |
@@ -277,14 +277,14 @@ files outside the module if you do not use version control. The two files are
 published separately. If an upgrade is interrupted, restore both from the
 same revision before retrying. Rebuild and test with your deployment tags.
 
-For a new service, `gortexa create shop --framework-version v0.29.9` opts into
+For a new service, `gortexa create shop --framework-version v0.29.10` opts into
 the published module. Plain `create` keeps the embedded framework. For an
 existing scaffold, install the matching tagged tools, use a clean standalone Git root and the full ID of a trusted,
 unmodified scaffold commit. Keep the original checkout for rollback.
 
 ```sh
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.9 --dry-run
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.9 --out ../shop-next
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.10 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.10 --out ../shop-next
 (cd ../shop-next && gortexa check)
 ```
 
@@ -638,11 +638,67 @@ stores 2xx and 4xx. Override `Final` for transient client errors. A 5xx
 permits a retry. Panics or oversized responses leave the lease in place
 until expiry. Use bounded non-streaming handlers only.
 
-A signed command can be replayed inside the timestamp window. A lease can
+A v1 command can be replayed inside the timestamp window. A lease can
 expire while an external operation is still running. Persist the domain
 idempotency key in the transaction that applies the change and reconcile
 unknown provider outcomes before sending anything again. For rollback,
 stop new commands, drain handlers and preserve both domain and replay records.
+
+### Signed attempts with replay protection (v0.29.10)
+
+Keep v1 clients on `Sign` and `New`. For a protected endpoint use separate
+keys and a dedicated route with `signature.SignV2` and `signature.NewV2`.
+Never fall back to v1 or leave a v1 path to the same protected operation.
+Deploy the store and verifier before switching clients. For rollback, stop
+admission and preserve nonce rows and receipts while draining the route.
+
+The Gortexa-specific format changes the first line to `gortexa-v2` and adds
+`X-Gortexa-Nonce` immediately before the body digest. SignV2 generates 16
+random bytes encoded as 32 lowercase hex characters. All other lines and
+the Unix seconds timestamp follow the v1 rules above. See
+[the byte-level vectors](httpmw/signature/replay_test.go).
+Build a fresh request with the original body and business idempotency key
+for each permitted retry and sign last. A new nonce permits a new attempt.
+Only the receipt and domain transaction protect the business operation.
+
+Use the same policy and atomic `ReplayGuard` across replicas. With
+`httpmw/signature/pgreplay.New(pool, pgx.Identifier{"app", "nonces"})`,
+apply `Schema()` through your migration and index `expires_at`. Use the
+same PostgreSQL writer and dedicated table during rotations. The unique
+key covers tenant, operator and nonce. Keep committed claims across
+failover or pause admission for the full retention period after any loss.
+[Asynchronous replication can lose recent commits](https://www.postgresql.org/docs/18/warm-standby.html#SYNCHRONOUS-REPLICATION).
+Purge only where `expires_at <= clock_timestamp()`. Retention is MaxAge +
+FutureSkew + one second + RetentionMargin. Bound clock drift and set the
+margin accordingly. Drain old windows before widening the policy.
+
+```go
+// At startup, with the service's signature.Config and migrated guard.
+verify, err := signature.NewV2(cfg, signature.ReplayConfig{
+    Guard: guard, Timeout: 250 * time.Millisecond,
+    RetentionMargin: 5 * time.Second, // example clock budget
+    OnFailure: func(f signature.Failure) { metrics.RecordFailure(f.Reason) },
+})
+if err != nil {
+    return err
+}
+```
+
+The verifier consumes a nonce only after a valid MAC. Duplicates and invalid
+requests return 401, oversized bodies 413 and uncertain store outcomes 503.
+`OnFailure` receives only the matched pattern, request ID and a fixed reason.
+The pattern can be empty outside the mux. For a separate bounded counter,
+pass a `sli.Config` to `sli.NewWithFailureReasons(sliCfg, "invalid", "too_large", "replay", "unavailable")`.
+Unknown reasons share `other`.
+`signature.FromVerifier` is for a trusted application verifier that already
+enforces the entire authentication policy, including replay protection.
+
+At ingress, `httpmw.FreshRequestID` replaces incoming request IDs.
+`httpmw.RecoverJSON(log)` emits a safe 500 before commitment and aborts
+afterwards. Use `httpmw.ConcurrencyLimit(n)` after authentication to reject
+excess work with 503. Limit unverified requests separately and configure
+body limits and read timeouts. Cancellation does not free a slot until the
+handler exits.
 
 ### Readiness and coordination in v0.29.3
 

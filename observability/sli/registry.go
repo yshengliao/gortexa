@@ -43,10 +43,12 @@ type route struct {
 // Registry is both a middleware factory and a scrape handler. Each instance
 // owns its own counters. Register all worker names before calling New.
 type Registry struct {
-	cfg     Config
-	routes  map[string]*route
-	order   []*route
-	workers []string
+	cfg      Config
+	routes   map[string]*route
+	order    []*route
+	workers  []string
+	reasons  []string
+	failures map[string]*atomic.Uint64
 }
 
 func valid(s string) bool {
@@ -80,6 +82,41 @@ func New(cfg Config) (*Registry, error) {
 		slices.Sort(r.workers)
 	}
 	return r, nil
+}
+
+// NewWithFailureReasons enables an independent counter with up to 32
+// trusted labels. Unknown reasons share "other". Request metrics keep
+// their original labels. Never register caller data or error strings.
+func NewWithFailureReasons(cfg Config, reasons ...string) (*Registry, error) {
+	if len(reasons) == 0 || len(reasons) > 32 {
+		return nil, errors.New("sli: supply 1 to 32 failure reasons")
+	}
+	r, err := New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	r.failures = map[string]*atomic.Uint64{"other": {}}
+	for _, name := range reasons {
+		if !valid(name) || r.failures[name] != nil {
+			return nil, errors.New("sli: invalid, reserved or duplicate failure reason")
+		}
+		r.failures[name] = new(atomic.Uint64)
+	}
+	r.reasons = append(slices.Clone(reasons), "other")
+	return r, nil
+}
+
+// RecordFailure counts one application-reported event. It does nothing
+// when the registry was constructed with New.
+func (r *Registry) RecordFailure(reason string) {
+	if r.failures == nil {
+		return
+	}
+	n := r.failures[reason]
+	if n == nil {
+		n = r.failures["other"]
+	}
+	n.Add(1)
 }
 
 func escape(s string) string {
@@ -141,6 +178,12 @@ func (r *Registry) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 		}
 	}
 	counts.Write(hist.Bytes())
+	if r.failures != nil {
+		counts.WriteString("# HELP gortexa_http_failures_total Application-reported failures.\n# TYPE gortexa_http_failures_total counter\n")
+		for _, reason := range r.reasons {
+			fmt.Fprintf(&counts, "gortexa_http_failures_total{reason=\"%s\"} %d\n", escape(reason), r.failures[reason].Load())
+		}
+	}
 	r.gauges(&counts)
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_, _ = w.Write(counts.Bytes())
