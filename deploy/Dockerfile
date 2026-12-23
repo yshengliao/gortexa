@@ -3,7 +3,7 @@
 # Build stage — compiles a static binary.
 # Pinned by digest: a floating tag means two builds a week apart produce
 # different images from identical source. Refresh with the tag when bumping Go.
-FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS build
+FROM golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS build
 WORKDIR /src
 
 # Module proxy settings (mirror install.sh). Override at build time if your

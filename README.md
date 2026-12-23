@@ -61,7 +61,7 @@ In an empty directory, run `bash --noprofile --norc` on its own first. A failed 
 
 ```bash
 set -euo pipefail
-GORTEXA_VERSION="v0.29.8"
+GORTEXA_VERSION="v0.29.9"
 export GOTOOLCHAIN=auto
 work=$(mktemp -d "$HOME/gortexa.XXXXXXXX")
 git clone --depth 1 --branch "$GORTEXA_VERSION" https://github.com/yshengliao/gortexa.git "$work/src"
@@ -69,7 +69,7 @@ git -C "$work/src" rev-parse HEAD
 cat "$work/src/install.sh"
 ```
 
-Compare the commit with the [release tag](https://github.com/yshengliao/gortexa/tree/v0.29.8) and review the installer before continuing. It checks the local tag and tool manifests. Its Go proxy settings apply only to the installer process. It leaves persistent Go settings alone. The installer uses proxy.golang.org with direct fallback and sum.golang.org. If policy requires an internal mirror, replace the installer step with `go -C "$work/src/tools" install tool` under your approved Go settings.
+Compare the commit with the [release tag](https://github.com/yshengliao/gortexa/tree/v0.29.9) and review the installer before continuing. It checks the local tag and tool manifests. Its Go proxy settings apply only to the installer process. It leaves persistent Go settings alone. The installer uses proxy.golang.org with direct fallback and sum.golang.org. If policy requires an internal mirror, replace the installer step with `go -C "$work/src/tools" install tool` under your approved Go settings.
 
 ```bash
 mkdir "$work/bin"
@@ -119,13 +119,13 @@ and replace `example.com/myservice` with your module path.
 
 ```bash
 go mod init example.com/myservice
-go get github.com/yshengliao/gortexa@v0.29.8
+go get github.com/yshengliao/gortexa@v0.29.9
 ```
 
-Use this command only to add Gortexa for the first time. For an existing dependency, preview `gortexa upgrade --dry-run --to v0.29.8` instead. If you vendor dependencies, save local edits, run `go mod vendor` in a clean copy after adding imports and review the diff.
+Use this command only to add Gortexa for the first time. For an existing dependency, preview `gortexa upgrade --dry-run --to v0.29.9` instead. If you vendor dependencies, save local edits, run `go mod vendor` in a clean copy after adding imports and review the diff.
 
 ```bash
-go get github.com/yshengliao/gortexa@v0.29.8
+go get github.com/yshengliao/gortexa@v0.29.9
 ```
 
 Save the example as `main.go` in the new project's root or a fresh directory
@@ -246,7 +246,7 @@ new CLI in a separate directory and check its version before migration.
 
 ```sh
 cli_dir=$(mktemp -d) || exit 1
-GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.8
+GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.29.9
 export PATH="$cli_dir:$PATH"
 gortexa version
 ```
@@ -255,8 +255,8 @@ gortexa version
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.29.8` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
-| `gortexa migrate --dry-run --to v0.29.8` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
+| `gortexa upgrade --dry-run --to v0.29.9` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa migrate --dry-run --to v0.29.9` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
 | `gortexa check` | Check tidy diffs, build from the module root, run vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
 | `gortexa audit --scan symbol` | Run govulncheck on the selected project. Package and module scans have broader scope than reachable calls. |
@@ -277,14 +277,14 @@ files outside the module if you do not use version control. The two files are
 published separately. If an upgrade is interrupted, restore both from the
 same revision before retrying. Rebuild and test with your deployment tags.
 
-For a new service, `gortexa create shop --framework-version v0.29.8` opts into
+For a new service, `gortexa create shop --framework-version v0.29.9` opts into
 the published module. Plain `create` keeps the embedded framework. For an
 existing scaffold, install the matching tagged tools, use a clean standalone Git root and the full ID of a trusted,
 unmodified scaffold commit. Keep the original checkout for rollback.
 
 ```sh
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.8 --dry-run
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.8 --out ../shop-next
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.9 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.29.9 --out ../shop-next
 (cd ../shop-next && gortexa check)
 ```
 
@@ -718,6 +718,13 @@ Outcome: audit.Succeeded})` after authentication. Only denials can be
 anonymous. Actor and tenant come from the signature context. Supply a
 dedicated info-level logger with no inherited attributes, stable action
 names and non-sensitive IDs. Neither request bodies nor headers are inputs.
+
+A nil result from `Record` confirms validation only. To detect sink failures,
+call `audit.Write(ctx, dst, event)` with an `io.Writer`. It writes one JSON
+line, reports short writes and hides sink error details. Serialise concurrent
+writes to the same destination. On failure, some bytes may already have
+reached the sink. A successful write does not guarantee durable storage.
+If an audit entry must commit with a transaction, store it in that transaction.
 
 Use `cfg.Observ.WithOTLP("https://collector:4317", "", "")` or
 `cfg.Observ.WithOTLP("", "collector", "4317")` and assign the returned

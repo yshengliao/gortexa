@@ -2,6 +2,7 @@ package health_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -101,9 +102,11 @@ func TestGRPCHealthWatchInitialSendError(t *testing.T) {
 	r.Register("svc", static(health.Healthy))
 	srv := r.GRPCHealthServer()
 
-	fw := &erroringWatch{ctx: context.Background(), failOn: 1, err: context.Canceled}
-	if err := srv.Watch(&grpc_health_v1.HealthCheckRequest{Service: "svc"}, fw); err != context.Canceled {
-		t.Fatalf("Watch = %v, want context.Canceled", err)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*watchInterval)
+	defer cancel()
+	fw := &erroringWatch{ctx: ctx, failOn: 1, err: errors.New("send failed")}
+	if err := srv.Watch(&grpc_health_v1.HealthCheckRequest{Service: "svc"}, fw); !errors.Is(err, fw.err) || fw.calls != fw.failOn {
+		t.Fatalf("Watch = %v after %d sends, want send failure on call %d", err, fw.calls, fw.failOn)
 	}
 }
 
@@ -123,7 +126,9 @@ func TestGRPCHealthWatchTickSendError(t *testing.T) {
 		})
 		srv := r.GRPCHealthServer()
 
-		fw := &erroringWatch{ctx: context.Background(), failOn: 2, err: context.Canceled}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*watchInterval)
+		defer cancel()
+		fw := &erroringWatch{ctx: ctx, failOn: 2, err: errors.New("send failed")}
 		errCh := make(chan error, 1)
 		go func() {
 			errCh <- srv.Watch(&grpc_health_v1.HealthCheckRequest{Service: "svc"}, fw)
@@ -135,8 +140,8 @@ func TestGRPCHealthWatchTickSendError(t *testing.T) {
 		mu.Unlock()
 		synctest.Sleep(watchInterval + 100*time.Millisecond)
 
-		if err := <-errCh; err != context.Canceled {
-			t.Fatalf("Watch = %v, want context.Canceled", err)
+		if err := <-errCh; !errors.Is(err, fw.err) || fw.calls != fw.failOn {
+			t.Fatalf("Watch = %v after %d sends, want send failure on call %d", err, fw.calls, fw.failOn)
 		}
 	})
 }

@@ -18,7 +18,7 @@ import (
 )
 
 func TestVerifiedActorOnly(t *testing.T) {
-	var buf bytes.Buffer
+	var buf, direct bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
 	p := signature.Principal{Tenant: "north", Operator: "ops"}
 	key := bytes.Repeat([]byte("q"), 32)
@@ -42,6 +42,9 @@ func TestVerifiedActorOnly(t *testing.T) {
 		t.Fatal("unsigned identity accepted")
 	}
 	h := httpmw.RequestID(mw(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if err := audit.Write(r.Context(), &direct, e); err != nil {
+			t.Error(err)
+		}
 		if err := audit.Record(r.Context(), logger, e); err != nil {
 			t.Error(err)
 		}
@@ -54,8 +57,20 @@ func TestVerifiedActorOnly(t *testing.T) {
 	if len(got) != 10 || got["time"] == nil || got["actor"] != "ops" || got["tenant"] != "north" || got["action"] != "case.close" || got["target_id"] != "case-1" || got["outcome"] != "succeeded" || got["request_id"] != "req-25" || got["trace_id"] != sc.TraceID().String() {
 		t.Error(got)
 	}
+	var written map[string]any
+	if err := json.Unmarshal(direct.Bytes(), &written); err != nil || !bytes.HasSuffix(direct.Bytes(), []byte("\n")) {
+		t.Fatalf("expected a JSON line: %v", err)
+	}
+	if len(written) != len(got) || written["time"] == nil {
+		t.Fatal("unexpected audit schema")
+	}
+	for k, v := range got {
+		if k != "time" && written[k] != v {
+			t.Errorf("mismatched field %q", k)
+		}
+	}
 	for _, value := range []string{"impostor", "credential", "secretpath", string(key), req.Header.Get(signature.SignatureHeader)} {
-		if strings.Contains(buf.String(), value) {
+		if strings.Contains(buf.String(), value) || strings.Contains(direct.String(), value) {
 			t.Fatal("sensitive field logged")
 		}
 	}

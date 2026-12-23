@@ -47,7 +47,7 @@ func TestNamesAndSnapshot(t *testing.T) {
 		t.Fatalf("names = %v, want sorted [a b]", names)
 	}
 	snap := r.Snapshot(context.Background())
-	if snap["a"] != health.Degraded || snap["b"] != health.Healthy {
+	if b, ok := snap["b"]; !ok || snap["a"] != health.Degraded || b != health.Healthy {
 		t.Fatalf("snapshot = %v", snap)
 	}
 }
