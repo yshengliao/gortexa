@@ -173,6 +173,7 @@ import (
     "example.org/shop/gen/gortexa/ai/v1"
     "example.org/shop/kerneltools"
     "example.org/shop/httpmw/signature"
+    "example.org/shop/httpmw/signature/pgreplay"
     "example.org/shop/httpmw/idempotency"
     "example.org/shop/httpmw/idempotency/pgstore"
     "example.org/shop/httpmw/other"
@@ -200,7 +201,7 @@ const path = "example.org/shop/kernel"
 		t.Fatal(err)
 	}
 	for _, s := range []string{`k "` + layoutModule + `/kernel"`, layoutModule + "/api/gen/gortexa/ai/v1", mod + "/kerneltools",
-		layoutModule + "/httpmw/signature", layoutModule + "/httpmw/idempotency\"", layoutModule + "/httpmw/idempotency/pgstore", mod + "/httpmw/other",
+		layoutModule + "/httpmw/signature", layoutModule + "/httpmw/signature/pgreplay", layoutModule + "/httpmw/idempotency\"", layoutModule + "/httpmw/idempotency/pgstore", mod + "/httpmw/other",
 		layoutModule + "/storage/pghealth", layoutModule + "/storage/pglock", mod + "/storage/pglocklocal",
 		layoutModule + "/storage/outbox", layoutModule + "/testutil/pgtest", layoutModule + "/testutil/commandtest", mod + "/testutil/other",
 		layoutModule + "/observability/sli", layoutModule + "/observability/audit", mod + "/observability/slim",

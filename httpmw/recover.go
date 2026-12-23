@@ -8,12 +8,24 @@ import (
 	"net/http"
 
 	"github.com/felixge/httpsnoop"
+
+	"github.com/yshengliao/gortexa/httpmw/internal/command"
 )
 
 // Recover returns an empty 500 for a panic before the response starts.
 // Once a response is committed, abort it rather than append a second body.
 // Neither the panic value nor a request dump is safe for logs.
 func Recover(log *slog.Logger) func(http.Handler) http.Handler {
+	return recovery(log, false)
+}
+
+// RecoverJSON uses the client-safe error envelope for uncommitted panics.
+// It has the same abort and logging behaviour as Recover.
+func RecoverJSON(log *slog.Logger) func(http.Handler) http.Handler {
+	return recovery(log, true)
+}
+
+func recovery(log *slog.Logger, jsonBody bool) func(http.Handler) http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -35,6 +47,10 @@ func Recover(log *slog.Logger) func(http.Handler) http.Handler {
 					clear(w.Header())
 					if id != "" {
 						w.Header().Set("X-Request-ID", id)
+					}
+					if jsonBody {
+						command.Fail(w, r, http.StatusInternalServerError)
+						return
 					}
 					w.WriteHeader(http.StatusInternalServerError)
 				}

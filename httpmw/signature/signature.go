@@ -101,6 +101,10 @@ var errConfig = errors.New("signature: invalid key configuration or request limi
 // New snapshots the grants at startup. Keys cannot be reused across identities.
 // Rotate by supplying overlapping validity windows for a single principal.
 func New(cfg Config) (func(http.Handler) http.Handler, error) {
+	return middleware(cfg, nil)
+}
+
+func middleware(cfg Config, replay *ReplayConfig) (func(http.Handler) http.Handler, error) {
 	if cfg.MaxAge <= 0 || cfg.FutureSkew < 0 || !command.ValidLimit(cfg.MaxBodyBytes) || len(cfg.Keys) == 0 {
 		return nil, errConfig
 	}
@@ -133,7 +137,16 @@ func New(cfg Config) (func(http.Handler) http.Handler, error) {
 	cfg.Keys = nil
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			deny := func() { command.Fail(w, r, 401) }
+			deny := func() { replay.reject(w, r, 401, "invalid") }
+			var nonce string
+			if replay != nil {
+				var valid bool
+				nonce, valid = readNonce(r.Header)
+				if !valid {
+					deny()
+					return
+				}
+			}
 			p, stamp, idem, ok := fields(r)
 			sig, valid := command.Field(r.Header, SignatureHeader)
 			if !ok || !valid || len(sig) != sha256.Size*2 || len(keys[p]) == 0 {
@@ -153,9 +166,9 @@ func New(cfg Config) (func(http.Handler) http.Handler, error) {
 				deny()
 				return
 			}
-			data, err := canonical(r, p, stamp, idem, cfg.MaxBodyBytes)
+			data, err := canonical(r, p, stamp, idem, nonce, cfg.MaxBodyBytes)
 			if errors.Is(err, command.ErrSize) {
-				command.Fail(w, r, 413)
+				replay.reject(w, r, 413, "too_large")
 				return
 			}
 			if err != nil {
@@ -163,30 +176,52 @@ func New(cfg Config) (func(http.Handler) http.Handler, error) {
 				return
 			}
 			// A slow body may outlive the acceptance window or a rotating key.
-			at := now()
-			if outsideWindow(at) {
+			matches := func(at time.Time) bool {
+				if outsideWindow(at) {
+					return false
+				}
+				matched := false
+				for _, k := range keys[p] {
+					if k.active(at) {
+						matched = hmac.Equal(sum(k.Secret, data), mac) || matched
+					}
+				}
+				return matched
+			}
+			if !matches(now()) {
 				deny()
 				return
 			}
-			matched := false
-			for _, k := range keys[p] {
-				if k.active(at) {
-					matched = hmac.Equal(sum(k.Secret, data), mac) || matched
+			if replay != nil {
+				// Unix timestamps include the whole last second of the window.
+				ok, err := replay.consume(r.Context(), p, nonce, cfg.MaxAge+cfg.FutureSkew+time.Second+replay.RetentionMargin)
+				if err != nil {
+					replay.reject(w, r, 503, "unavailable")
+					return
+				}
+				if !ok {
+					replay.reject(w, r, 401, "replay")
+					return
+				}
+				// A blocked store can outlive the window or a rotating key.
+				if !matches(now()) {
+					deny()
+					return
 				}
 			}
-			if !matched {
-				deny()
-				return
-			}
-			inner := r.WithContext(context.WithValue(r.Context(), principalKey{}, p))
-			defer func() {
-				if inner.MultipartForm != nil {
-					r.MultipartForm = inner.MultipartForm
-				}
-			}()
-			next.ServeHTTP(w, inner)
+			serveVerified(next, w, r, p)
 		})
 	}, nil
+}
+
+func serveVerified(next http.Handler, w http.ResponseWriter, r *http.Request, p Principal) {
+	inner := r.WithContext(context.WithValue(r.Context(), principalKey{}, p))
+	defer func() {
+		if inner.MultipartForm != nil {
+			r.MultipartForm = inner.MultipartForm
+		}
+	}()
+	next.ServeHTTP(w, inner)
 }
 
 // OperatorOnly must run after New. Resolve the resource's tenant from the
@@ -225,7 +260,7 @@ func fields(r *http.Request) (Principal, string, string, bool) {
 	return p, stamp, idem, a && b && c && d && validPrincipal(p) && (idem == "" || token(idem))
 }
 
-func canonical(r *http.Request, p Principal, stamp, idem string, max int64) ([]byte, error) {
+func canonical(r *http.Request, p Principal, stamp, idem, nonce string, max int64) ([]byte, error) {
 	if r.URL == nil || r.Method == "" || strings.ContainsAny(r.Method, "\r\n") {
 		return nil, command.ErrInput
 	}
@@ -242,6 +277,9 @@ func canonical(r *http.Request, p Principal, stamp, idem string, max int64) ([]b
 		return nil, err
 	}
 	digest := sha256.Sum256(b)
+	if nonce != "" {
+		return []byte(strings.Join([]string{"gortexa-v2", r.Method, path, query, p.Tenant, p.Operator, stamp, idem, nonce, hex.EncodeToString(digest[:])}, "\n")), nil
+	}
 	return []byte(strings.Join([]string{"v1", r.Method, path, query, p.Tenant, p.Operator, stamp, idem, hex.EncodeToString(digest[:])}, "\n")), nil
 }
 
@@ -254,6 +292,10 @@ func sum(key, data []byte) []byte {
 // Sign sets the identity, timestamp and signature on an outgoing request.
 // Do not mutate the URL, signed headers or body after signing.
 func Sign(r *http.Request, p Principal, key []byte, at time.Time, max int64) error {
+	return sign(r, p, key, at, max, "")
+}
+
+func sign(r *http.Request, p Principal, key []byte, at time.Time, max int64, nonce string) error {
 	if r == nil || !validPrincipal(p) || !validKey(key) || at.Unix() < 0 {
 		return command.ErrInput
 	}
@@ -261,6 +303,9 @@ func Sign(r *http.Request, p Principal, key []byte, at time.Time, max int64) err
 		r.Header = make(http.Header)
 	}
 	r.Header.Del(SignatureHeader)
+	if nonce != "" {
+		r.Header.Set(NonceHeader, nonce)
+	}
 	r.Header.Set(TenantHeader, p.Tenant)
 	r.Header.Del(OperatorHeader)
 	if p.IsOperator() {
@@ -271,7 +316,7 @@ func Sign(r *http.Request, p Principal, key []byte, at time.Time, max int64) err
 	if !ok {
 		return command.ErrInput
 	}
-	data, err := canonical(r, p, stamp, idem, max)
+	data, err := canonical(r, p, stamp, idem, nonce, max)
 	if err != nil {
 		return err
 	}
