@@ -11,6 +11,41 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-24
+
+### Added
+
+- `pghealth.ReplicaReadiness` requires a read-only session in recovery.
+  `ReadinessFrom` accepts a store with `QueryRow`. Use `pglock.LockTx` to
+  wait for an existing bigint advisory lock within a caller-owned transaction.
+- `pgtest.GuardCluster` checks a direct fixture's port, cluster ID and writer
+  role. `WithSchema` rolls back a schema and its contents after the test.
+- Configure half-open concurrency and neutral business replies with
+  `NewSingleAttemptClientWithBreaker`. `Preflight` checks admission without
+  reserving a slot. `ReceiptMiddleware` distinguishes pending and conflicting
+  requests. `outbox.Backlog` serves local counts with a freshness flag.
+- Use `signature.BoundMessage` for an application-specific signing contract,
+  `OperatorOnlyWithDenial` and `audit.WriteScoped` for access decisions, and
+  `RecoverWithJSON` for a custom public error body.
+- `envload.WithEmptyAsUnset` enables alias fallback on selected canonical
+  keys. Secrets and unknown fields are rejected.
+
+### Changed
+
+- A single HTTP attempt that fails while acquiring its connection now
+  reports `NotSent`. A lost reply after acquisition remains `Unknown`.
+  No automatic retries were added.
+- `gortexa upgrade` reports a missing Go executable directly and adds a
+  diagnostic for missing sibling modules on failed upgrades.
+
+### Upgrade
+
+- Review how callers handle `NotSent` before switching. Preserve v1 and v2
+  routes and receipt formats. Roll out new middleware per route only after
+  clients understand its response codes. Drain workers before rollback.
+  Retain nonces, pending receipts and unresolved outcomes. No schema or
+  nested API module change is required. See [the migration notes](README.md#transaction-recovery-in-v0300).
+
 ## [0.29.10] - 2026-12-23
 
 ### Added

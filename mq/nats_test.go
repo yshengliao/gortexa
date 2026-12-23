@@ -235,8 +235,9 @@ func TestNATSCloseWaitsForInflightHandler(t *testing.T) {
 	closed := make(chan error, 1)
 	go func() { closed <- pub.Close(context.Background()) }()
 	select {
-	case <-closed:
-		t.Fatal("Close returned while a handler was still in flight")
+	case err := <-closed:
+		close(release)
+		t.Fatalf("Close returned while a handler was still in flight: %v", err)
 	case <-time.After(300 * time.Millisecond):
 	}
 	close(release)

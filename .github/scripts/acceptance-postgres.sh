@@ -39,7 +39,7 @@ check(){
  echo "Checking $2"
  POSTGRES_ROLE_TEST_DSN="postgres://postgres@$db/gortexa?sslmode=disable" POSTGRES_EXPECT_ROLE="$2" CI=true make -s -f Makefile -f - gate <<'MAKE'
 gate:
-	go test -race -count=1 -tags integration -run '^TestPostgreSQLServerRole$$' -v ./storage
+	go test -race -count=1 -tags integration -run '^TestPostgreSQLServerRole$$' -v ./storage ./storage/pghealth
 MAKE
 }
 check "$primary" writer

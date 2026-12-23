@@ -8,11 +8,14 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -29,6 +32,61 @@ func (k LockKey) id() (int64, error) {
 	}
 	digest := sha256.Sum256([]byte(k.Namespace + "\x00" + k.Name))
 	return int64(binary.BigEndian.Uint64(digest[:8])), nil
+}
+
+// LockTx waits for the PostgreSQL bigint advisory lock in an existing
+// transaction. The earlier of ctx's deadline and wait bounds the attempt.
+// On contention, also bound the server wait with a transaction-local
+// lock_timeout. Preserve a stricter setting and restore it on success.
+// The caller owns the transaction and must roll it back on error. Cancellation
+// can abort the statement or close the connection. A successful lock lasts
+// until the transaction ends, not just until wait elapses.
+func LockTx(ctx context.Context, tx pgx.Tx, id int64, wait time.Duration) error {
+	if tx == nil || wait <= 0 {
+		return errors.New("pglock: transaction and positive wait required")
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	var acquired bool
+	if err := tx.QueryRow(ctx, "SELECT pg_catalog.pg_try_advisory_xact_lock($1::bigint)", id).Scan(&acquired); err != nil {
+		return fmt.Errorf("pglock: try transaction lock: %w", err)
+	}
+	if acquired {
+		return ctx.Err()
+	}
+	// pg_settings reports lock_timeout in milliseconds, including zero
+	// (unlimited). Never set zero for a sub-millisecond remaining budget.
+	var original int64
+	if err := tx.QueryRow(ctx, "SELECT setting::bigint FROM pg_catalog.pg_settings WHERE name='lock_timeout'").Scan(&original); err != nil {
+		return fmt.Errorf("pglock: read lock timeout: %w", err)
+	}
+	deadline, _ := ctx.Deadline()
+	limit := min(time.Until(deadline).Milliseconds(), int64(math.MaxInt32))
+	if limit < 1 {
+		return context.DeadlineExceeded
+	}
+	changed := original == 0 || original > limit
+	set := func(ms int64) error {
+		_, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('lock_timeout',$1,true)", strconv.FormatInt(ms, 10))
+		return err
+	}
+	if changed {
+		if err := set(limit); err != nil {
+			return fmt.Errorf("pglock: set lock timeout: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_catalog.pg_advisory_xact_lock($1::bigint)", id); err != nil {
+		if e, ok := errors.AsType[*pgconn.PgError](err); ok && e.Code == "55P03" {
+			return fmt.Errorf("pglock: %w: %w", context.DeadlineExceeded, err)
+		}
+		return fmt.Errorf("pglock: wait for transaction lock: %w", err)
+	}
+	if changed {
+		if err := set(original); err != nil {
+			return fmt.Errorf("pglock: restore lock timeout: %w", err)
+		}
+	}
+	return ctx.Err()
 }
 
 // RunTx attempts one transaction-scoped lock. A busy key returns false,nil.

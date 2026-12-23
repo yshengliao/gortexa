@@ -227,15 +227,28 @@ func serveVerified(next http.Handler, w http.ResponseWriter, r *http.Request, p 
 // OperatorOnly must run after New. Resolve the resource's tenant from the
 // route or trusted application state. Hide a scope mismatch with a 404 if requested.
 func OperatorOnly(tenant func(*http.Request) string, hide bool) func(http.Handler) http.Handler {
+	return OperatorOnlyWithDenial(tenant, hide, nil)
+}
+
+// OperatorOnlyWithDenial calls denied once, synchronously, on a rejected
+// operator check. The context has a principal only after authentication.
+// Do not use the requested resource as a verified identity.
+func OperatorOnlyWithDenial(tenant func(*http.Request) string, hide bool, denied func(context.Context, int)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reject := func(status int) {
+				if denied != nil {
+					denied(r.Context(), status)
+				}
+				command.Fail(w, r, status)
+			}
 			p, ok := FromContext(r.Context())
 			if !ok {
-				command.Fail(w, r, 401)
+				reject(401)
 				return
 			}
 			if !p.IsOperator() || tenant == nil {
-				command.Fail(w, r, 403)
+				reject(403)
 				return
 			}
 			if tenant(r) != p.Tenant {
@@ -243,7 +256,7 @@ func OperatorOnly(tenant func(*http.Request) string, hide bool) func(http.Handle
 				if hide {
 					status = 404
 				}
-				command.Fail(w, r, status)
+				reject(status)
 				return
 			}
 			next.ServeHTTP(w, r)

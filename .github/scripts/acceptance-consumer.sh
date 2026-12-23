@@ -3,7 +3,7 @@
 set -euo pipefail
 ref=${1:?supply a scaffold version}
 previous=${2:?supply the preceding framework version}
-[[ $previous == v0.28.12 || $previous =~ ^v0\.29\.(0|[1-9][0-9]*)$ ]] || exit 1
+[[ $previous == v0.28.12 || $previous =~ ^v0\.(29|30)\.(0|[1-9][0-9]*)$ ]] || exit 1
 case "$ref" in
   v0.27.2) commit=52178e44927ca1283309b6afcb1db8ce99b4d2f9 ;;
   v0.28.11) commit=82b205c22d41ab5acefeb8ab61ef0f69bab56bc1 ;;

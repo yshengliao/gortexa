@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'Expected next v0.29.x tag (leave empty to infer)'
+        description: 'Expected next v0.29.x or v0.30.x tag (leave empty to infer)'
         required: false
         type: string
   pull_request:
@@ -19,7 +19,7 @@ on:
       - '.github/scripts/acceptance-*.sh'
       - '.github/workflows/performance.yml'
   push:
-    tags: ['v0.29.[0-9]+']
+    tags: ['v0.29.[0-9]+', 'v0.30.[0-9]+']
 
 concurrency:
   group: acceptance-${{ github.event_name }}-${{ github.ref }}

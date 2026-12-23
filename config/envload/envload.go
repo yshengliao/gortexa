@@ -59,6 +59,7 @@ type options struct {
 	lookup            func(string) (string, bool)
 	aliases           []alias
 	groups            [][]string
+	emptyAsUnset      []string
 }
 type alias struct {
 	name  string
@@ -71,6 +72,14 @@ type Option func(*options)
 func WithPrefix(s string) Option                       { return func(o *options) { o.prefix = s } }
 func WithSeparator(s string) Option                    { return func(o *options) { o.separator = s } }
 func WithLookup(fn func(string) (string, bool)) Option { return func(o *options) { o.lookup = fn } }
+
+// WithEmptyAsUnset treats an exact empty string as absent for the named,
+// fully prefixed canonical keys. Aliases and defaults then apply as usual.
+// Unknown keys and config.Secret fields are rejected. Whitespace is preserved.
+func WithEmptyAsUnset(keys ...string) Option {
+	keys = slices.Clone(keys)
+	return func(o *options) { o.emptyAsUnset = append(o.emptyAsUnset, keys...) }
+}
 
 // WithAlias names the fully prefixed destination and an exact legacy key.
 // Multiple aliases are tried in declaration order.
@@ -139,6 +148,15 @@ func Load(dst any, opts ...Option) (Report, error) {
 		if raw, ok := o.lookup(f.name); ok {
 			f.raw = raw
 			f.source.Tier = Canonical
+		}
+	}
+	for _, key := range o.emptyAsUnset {
+		f := byName[key]
+		if f == nil || f.dst.Type() == reflect.TypeFor[config.Secret]() {
+			return Report{}, errSchema
+		}
+		if f.raw == "" {
+			f.source.Tier = ""
 		}
 	}
 	for _, keys := range o.groups {

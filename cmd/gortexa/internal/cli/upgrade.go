@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -154,6 +155,12 @@ func newUpgradeCmd() *cobra.Command {
 		if module == layoutModule || strings.HasPrefix(module, layoutModule+"/") {
 			return errors.New("run upgrade in a consuming project")
 		}
+		if _, err := exec.LookPath("go"); err != nil {
+			if errors.Is(err, exec.ErrNotFound) {
+				return errors.New("go toolchain not found on PATH")
+			}
+			return fmt.Errorf("locate Go toolchain: %w", err)
+		}
 		if err := checkConsumer(cmd, root); err != nil {
 			return err
 		}
@@ -167,21 +174,52 @@ func newUpgradeCmd() *cobra.Command {
 		}
 		from, err := selectedFramework(cmd, root, "")
 		if err != nil {
-			return err
+			return upgradeError(cmd, root, err)
 		}
 		to, err := targetVersion(cmd, root, target)
 		if err != nil {
-			return err
+			return upgradeError(cmd, root, err)
 		}
 		cmd.Printf("%s %s → %s\n", layoutModule, from, to)
 		if from == to {
 			return nil
 		}
-		return stageUpgrade(cmd, root, to, preview)
+		if err := stageUpgrade(cmd, root, to, preview); err != nil {
+			return upgradeError(cmd, root, err)
+		}
+		return nil
 	})
 	c.Flags().StringVar(&target, "to", "latest", "stable framework version")
 	c.Flags().BoolVar(&preview, "dry-run", false, "build and compile tests against temporary module files only")
 	return c
+}
+
+// Ask Go to parse the original file only on failure. Unused replacements
+// need not exist, so a missing target is a hint, never a precondition.
+func upgradeError(cmd *cobra.Command, root string, cause error) error {
+	if _, ok := errors.AsType[*exec.ExitError](cause); !ok || cmd.Context().Err() != nil {
+		return cause
+	}
+	var out bytes.Buffer
+	var doc struct {
+		Replace []struct {
+			New struct{ Path, Version string }
+		}
+	}
+	if task(cmd, root, &out, "go", "mod", "edit", "-json") != nil ||
+		json.Unmarshal(out.Bytes(), &doc) != nil {
+		return cause
+	}
+	for _, replacement := range doc.Replace {
+		path := replacement.New.Path
+		if replacement.New.Version != "" || path == "" || filepath.IsAbs(path) {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, path, "go.mod")); os.IsNotExist(err) {
+			return fmt.Errorf("%w (a relative replace target lacks go.mod. Check that the full sibling directory layout is present)", cause)
+		}
+	}
+	return cause
 }
 
 // Never silently operate on a parent project or bypass a workspace override.
