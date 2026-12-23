@@ -23,7 +23,7 @@ func TestSnapshotRecoversPanickingCheck(t *testing.T) {
 	r.Register("ok", func(context.Context) State { return Healthy })
 
 	snap := r.Snapshot(context.Background())
-	if snap["boom"] != Unhealthy || snap["ok"] != Healthy {
+	if state, ok := snap["ok"]; !ok || snap["boom"] != Unhealthy || state != Healthy {
 		t.Fatalf("snapshot = %v, want boom=unhealthy ok=healthy", snap)
 	}
 }
@@ -50,7 +50,7 @@ func TestSnapshotEvaluatesChecksConcurrently(t *testing.T) {
 		if elapsed := time.Since(start); elapsed != checkTimeout {
 			t.Fatalf("snapshot took %v, want one checkTimeout (%v)", elapsed, checkTimeout)
 		}
-		if snap["pg"] != Healthy {
+		if state, ok := snap["pg"]; !ok || state != Healthy {
 			t.Fatalf("pg = %v, want healthy: a hung sibling must not spend its budget", snap["pg"])
 		}
 	})

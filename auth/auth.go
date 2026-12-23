@@ -118,6 +118,8 @@ func resolveVerifierOptions(opts []VerifierOption) (verifierOptions, error) {
 // share a secret and issuer: when set, Sign stamps it into `aud` and Verify
 // requires it, so a token minted for service A is rejected by service B.
 // Without it, issuer alone provides no cross-service isolation.
+// Pass at most one audience. For compatibility only the first is used.
+// An empty first value disables the audience check.
 func NewVerifier(secret []byte, issuer string, audience ...string) (*Verifier, error) {
 	var aud string
 	if len(audience) > 0 {
@@ -149,6 +151,8 @@ func NewVerifierWithOptions(secret []byte, issuer, audience string, opts ...Veri
 // ES256 tokens signed by a key in keys (see NewJWKS, NewStaticKeySet). Services
 // holding only public keys cannot mint tokens, so one compromised verifier
 // cannot forge tokens for the others, which a shared HS256 secret allows.
+// Pass at most one audience. For compatibility only the first is used.
+// An empty first value disables the audience check.
 func NewKeySetVerifier(keys *KeySet, issuer string, audience ...string) (*Verifier, error) {
 	var aud string
 	if len(audience) > 0 {

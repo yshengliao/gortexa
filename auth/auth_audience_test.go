@@ -1,8 +1,12 @@
 package auth_test
 
 import (
+	"crypto"
+	"crypto/elliptic"
 	"testing"
 	"time"
+
+	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/yshengliao/gortexa/auth"
 )
@@ -49,5 +53,46 @@ func TestAudienceUnsetKeepsLegacyBehaviour(t *testing.T) {
 	strict := auth.MustNewVerifier(audSecret, "gortexa", "service-a")
 	if _, err := strict.Verify(tok); err == nil {
 		t.Fatal("audience-requiring verifier accepted a token without aud")
+	}
+}
+
+// TestLegacyAudience verifies the variadic constructors' existing behaviour.
+// Applications should supply only one audience.
+func TestLegacyAudience(t *testing.T) {
+	key := mustEC(t, elliptic.P256())
+	keys, err := auth.NewStaticKeySet(map[string]crypto.PublicKey{"key": &key.PublicKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"first", "second"}, {"", "second"}} {
+		hs, err := auth.NewVerifier(audSecret, "issuer", args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		es, err := auth.NewKeySetVerifier(keys, "issuer", args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, aud := range []string{"first", "second"} {
+			claims := jwt.RegisteredClaims{Issuer: "issuer", Audience: jwt.ClaimStrings{aud}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))}
+			for _, tc := range []struct {
+				v      *auth.Verifier
+				method jwt.SigningMethod
+				key    any
+			}{
+				{hs, jwt.SigningMethodHS256, audSecret}, {es, jwt.SigningMethodES256, key},
+			} {
+				token := jwt.NewWithClaims(tc.method, claims)
+				token.Header["kid"] = "key"
+				raw, err := token.SignedString(tc.key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = tc.v.Verify(raw)
+				if (err == nil) != (args[0] == "" || aud == args[0]) {
+					t.Errorf("%s audiences %q token %q: %v", tc.method.Alg(), args, aud, err)
+				}
+			}
+		}
 	}
 }

@@ -131,15 +131,13 @@ func TestResourceService(t *testing.T) {
 			t.Errorf("missing id: %v, %v", got, err)
 		}
 		// Verify deletion
-		_, err = s.GetResource(ctx, &resourcev1.GetResourceRequest{Id: res2.GetId()})
-		if err == nil {
-			t.Errorf("GetResource should fail for deleted resource")
+		if got, err := s.GetResource(ctx, &resourcev1.GetResourceRequest{Id: res2.GetId()}); got != nil || !apperr.Is(err, apperr.CatNotFound) {
+			t.Errorf("get deleted: %v, %v", got, err)
 		}
 
 		// Not found
-		_, err = s.DeleteResource(ctx, &resourcev1.DeleteResourceRequest{Id: "nonexistent"})
-		if err == nil {
-			t.Errorf("DeleteResource with nonexistent ID should return error")
+		if got, err := s.DeleteResource(ctx, &resourcev1.DeleteResourceRequest{Id: "nonexistent"}); got != nil || !apperr.Is(err, apperr.CatNotFound) {
+			t.Errorf("delete unknown: %v, %v", got, err)
 		}
 	})
 }

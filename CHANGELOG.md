@@ -11,6 +11,22 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.29.9] - 2026-12-23
+
+### Added
+
+- `audit.Write` writes one JSON line to an `io.Writer` and reports partial
+  writes and sink errors. Existing `audit.Record` callers keep their slog
+  behaviour. Neither API guarantees durable storage.
+
+### Changed
+
+- Refresh the Go 1.27.5 builder digest for the Debian OpenSSL update.
+  The runtime image is unchanged.
+- Document the single optional JWT audience and test both legacy constructors.
+  Health checks now have regression tests for missing snapshot entries and
+  failed stream sends. Resource deletion tests verify the error category.
+
 ## [0.29.8] - 2026-12-23
 
 ### Fixed
@@ -539,7 +555,10 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.6...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.9...HEAD
+[0.29.9]: https://github.com/yshengliao/gortexa/compare/v0.29.8...v0.29.9
+[0.29.8]: https://github.com/yshengliao/gortexa/compare/v0.29.7...v0.29.8
+[0.29.7]: https://github.com/yshengliao/gortexa/compare/v0.29.6...v0.29.7
 [0.29.6]: https://github.com/yshengliao/gortexa/compare/v0.29.5...v0.29.6
 [0.29.5]: https://github.com/yshengliao/gortexa/compare/v0.29.4...v0.29.5
 [0.29.4]: https://github.com/yshengliao/gortexa/compare/v0.29.3...v0.29.4
