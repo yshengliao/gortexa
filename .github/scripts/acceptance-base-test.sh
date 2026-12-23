@@ -16,6 +16,7 @@ git() {
     rev-parse)
       case "$2" in
         'refs/tags/v0.28.12^{commit}') echo e687ee737cff08dc0b491c8ee2ec828c0b609820 ;;
+        'refs/tags/v0.29.10^{commit}') echo "${boundary:-1b40444fa90334804edc4480ae7caa9dcafd3638}" ;;
         HEAD) echo "$head" ;;
         *) echo "${2#refs/tags/}" | cut -d '^' -f1 ;;
       esac ;;
@@ -80,7 +81,7 @@ releases=""
 previous=v0.28.12
 echo '## [Unreleased]' > CHANGELOG.md
 echo 'The next release targets v0.29.0.' >> CHANGELOG.md
-for n in {0..6}; do
+for n in {0..10}; do
   version=v0.29.$n
   if (( n )); then echo "### Planned for $version (separate candidate)" >> CHANGELOG.md; fi
   accept "$version" "$previous"
@@ -93,10 +94,50 @@ for n in {0..6}; do
 done
 GITHUB_REF_TYPE=tag
 previous=v0.28.12
-for n in {0..6}; do
+for n in {0..10}; do
   GITHUB_REF_NAME=v0.29.$n
   head=$GITHUB_REF_NAME
+  if [[ $head == v0.29.10 ]]; then head=1b40444fa90334804edc4480ae7caa9dcafd3638; fi
   printf '## [Unreleased]\n## [0.29.%s]\n' "$n" > CHANGELOG.md
-  accept "$head" "$previous"
+  accept "$GITHUB_REF_NAME" "$previous"
   previous=$head
+done
+
+GITHUB_REF_TYPE=branch
+GITHUB_REF_NAME=main
+head=tip
+echo '## [Unreleased]' > CHANGELOG.md
+accept v0.30.0 v0.29.10
+reject v0.29.11
+reject v0.30.1
+reject v0.31.0
+export boundary=wrong
+reject
+unset boundary
+GITHUB_HEAD_REF=codex/v0.30.0-reliability
+echo 'The next release targets v0.29.10.' >> CHANGELOG.md
+reject
+echo '### Planned for v0.30.0 (minor)' >> CHANGELOG.md
+accept v0.30.0 v0.29.10
+GITHUB_HEAD_REF=""
+echo '## [Unreleased]' > CHANGELOG.md
+history=$releases
+releases=$history$'\nv0.30.1'
+reject
+releases=$history$'\nv0.30.0'
+accept v0.30.1 v0.30.0
+divergent=v0.30.0
+reject
+divergent=""
+releases=$releases$'\nv0.30.1'
+GITHUB_REF_TYPE=tag
+for version in v0.30.1 v0.30.0 v0.29.10; do
+  GITHUB_REF_NAME=$version
+  head=$version
+  printf '## [Unreleased]\n## [%s]\n' "${version#v}" > CHANGELOG.md
+  case $version in
+    v0.30.1) accept "$version" v0.30.0 ;;
+    v0.30.0) accept "$version" v0.29.10 ;;
+    v0.29.10) head=1b40444fa90334804edc4480ae7caa9dcafd3638; accept "$version" v0.29.9 ;;
+  esac
 done

@@ -2,7 +2,7 @@
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 previous=${1:?previous version}
-[[ "$previous" == v0.28.12 || "$previous" =~ ^v0\.29\.(0|[1-9][0-9]*)$ ]] || exit 1
+[[ "$previous" == v0.28.12 || "$previous" =~ ^v0\.(29|30)\.(0|[1-9][0-9]*)$ ]] || exit 1
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/module-cost.XXXXXXXX")
 work=$(cd "$work" && pwd -P)
 trap 'rm -rf -- "$work"' EXIT

@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Recheck a v0.29.x tree using current API checks and its own available integration tests'
+        description: 'Recheck a v0.29.x or v0.30.x tree using current API checks and its own available integration tests'
         type: string
         required: true
   pull_request:
   push:
     branches: [main]
-    tags: ['v0.29.[0-9]+']
+    tags: ['v0.29.[0-9]+', 'v0.30.[0-9]+']
   schedule:
     - cron: "0 6 * * *"
 
@@ -47,7 +47,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
-        run: '[[ "$RELEASE_TAG" =~ ^v0\.29\.(0|[1-9][0-9]*)$ ]]'
+        run: '[[ "$RELEASE_TAG" =~ ^v0\.(29|30)\.(0|[1-9][0-9]*)$ ]]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || '' }}
@@ -74,7 +74,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
-        run: '[[ "$RELEASE_TAG" =~ ^v0\.29\.(0|[1-9][0-9]*)$ ]]'
+        run: '[[ "$RELEASE_TAG" =~ ^v0\.(29|30)\.(0|[1-9][0-9]*)$ ]]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || '' }}
@@ -316,7 +316,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
-        run: '[[ "$RELEASE_TAG" =~ ^v0\.29\.(0|[1-9][0-9]*)$ ]]'
+        run: '[[ "$RELEASE_TAG" =~ ^v0\.(29|30)\.(0|[1-9][0-9]*)$ ]]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || '' }}

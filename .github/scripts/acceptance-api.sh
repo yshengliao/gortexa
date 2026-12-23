@@ -3,7 +3,7 @@
 # Accept full local commit IDs for rehearsals without creating release tags.
 set -euo pipefail
 base=${1:?supply the preceding release or a full local commit ID}
-if [[ $base == v0.28.12 || $base =~ ^v0\.29\.[0-9]+$ ]]; then
+if [[ $base == v0.28.12 || $base =~ ^v0\.(29|30)\.[0-9]+$ ]]; then
   base="refs/tags/$base"
 else
   [[ $base =~ ^[0-9a-f]{40}$ ]] || exit 1
