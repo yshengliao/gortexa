@@ -217,8 +217,8 @@ func middleware(c Config, receipts bool) (func(http.Handler) http.Handler, error
 				for k, v := range ReplayHeaders(resp.Header) {
 					w.Header()[k] = v
 				}
-				if receipts && resp.Status == http.StatusAccepted {
-					w.Header().Set(StatusHeader, "accepted")
+				if receipts {
+					setReceiptStatus(w.Header(), resp.Status)
 				}
 				w.Header().Set(ReplayHeader, "true")
 				w.WriteHeader(resp.Status)
@@ -265,14 +265,18 @@ func (c Config) execute(w http.ResponseWriter, r *http.Request, next http.Handle
 		w.Header()[k] = v
 	}
 	if receipts {
-		w.Header().Del(StatusHeader)
-		if buf.status == http.StatusAccepted {
-			w.Header().Set(StatusHeader, "accepted")
-		}
+		setReceiptStatus(w.Header(), buf.status)
 	}
 	w.Header().Del(ReplayHeader)
 	w.WriteHeader(buf.status)
 	_, _ = w.Write(buf.body.Bytes())
+}
+
+func setReceiptStatus(h http.Header, status int) {
+	h.Del(StatusHeader)
+	if status == http.StatusAccepted {
+		h.Set(StatusHeader, "accepted")
+	}
 }
 
 type capture struct {

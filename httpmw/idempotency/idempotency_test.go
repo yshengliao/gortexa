@@ -249,3 +249,24 @@ func testReceipt(t *testing.T, final func(int) bool) {
 		t.Fatalf("mismatch: %+v", mismatch)
 	}
 }
+
+func TestReceiptStatusOnlyOnAccepted(t *testing.T) {
+	mw, err := idempotency.ReceiptMiddleware(cfg(new(receipts)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(idempotency.StatusHeader, "in-flight")
+		w.WriteHeader(200)
+	}))
+	for i := range 2 {
+		w := httptest.NewRecorder()
+		w.Header().Set(idempotency.StatusHeader, "in-flight")
+		r := httptest.NewRequest("POST", "/", nil)
+		r.Header.Set("Idempotency-Key", "key")
+		handler.ServeHTTP(w, r)
+		if w.Code != 200 || w.Header().Get(idempotency.StatusHeader) != "" || (w.Header().Get(idempotency.ReplayHeader) == "true") != (i == 1) {
+			t.Fatal("incorrect receipt state", w)
+		}
+	}
+}

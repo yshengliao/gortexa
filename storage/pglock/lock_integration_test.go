@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/yshengliao/gortexa/storage/pglock"
 	"github.com/yshengliao/gortexa/testutil/pgtest"
@@ -70,7 +71,52 @@ func TestLockTx(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 2*time.Second {
 		t.Fatalf("bounded wait: %v", err)
 	}
+	_ = rival.Rollback(ctx)
+	strict := begin()
+	defer func() { _ = strict.Rollback(ctx) }()
+	if _, err := strict.Exec(ctx, "SET LOCAL lock_timeout='60ms'"); err != nil {
+		t.Fatal(err)
+	}
+	err = pglock.LockTx(ctx, strict, key, 2*time.Second)
+	var pgerr *pgconn.PgError
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &pgerr) || pgerr.Code != "55P03" {
+		t.Fatal("server timeout was not preserved", err)
+	}
+	_ = strict.Rollback(ctx)
+	waiting := begin()
+	defer func() { _ = waiting.Rollback(ctx) }()
+	if _, err := waiting.Exec(ctx, "SET LOCAL lock_timeout='9s'"); err != nil {
+		t.Fatal(err)
+	}
+	pid := waiting.Conn().PgConn().PID()
+	result := make(chan error, 1)
+	go func() { result <- pglock.LockTx(ctx, waiting, key, 3*time.Second) }()
+	// Confirm server-side contention before releasing the holder.
+	for {
+		var queued bool
+		if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM pg_catalog.pg_locks WHERE pid=$1 AND locktype='advisory' AND NOT granted)", pid).Scan(&queued); err != nil {
+			t.Fatal(err)
+		}
+		if queued {
+			break
+		}
+		select {
+		case err := <-result:
+			t.Fatalf("waiter exited early: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 	if err := holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	var restored string
+	if err := waiting.QueryRow(ctx, "SHOW lock_timeout").Scan(&restored); err != nil || restored != "9s" {
+		t.Fatal("lock timeout not restored", restored, err)
+	}
+	if err := waiting.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
 	next := begin()
