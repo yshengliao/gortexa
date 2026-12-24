@@ -102,6 +102,11 @@ func TestChallengeProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cancelled, stop := context.WithCancel(ctx)
+	stop()
+	if state, err := store.Take(cancelled, b, handle); state != nil || !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled challenge consumption")
+	}
 	wrong := b
 	wrong.Account = "bob"
 	if _, err := store.Take(ctx, wrong, handle); !errors.Is(err, passkey.ErrInvalid) {

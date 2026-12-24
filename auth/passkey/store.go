@@ -53,7 +53,9 @@ type Store interface {
 	Take(context.Context, Binding, string) ([]byte, error)
 }
 
-func validOrigin(rp, origin string) bool {
+// ValidOrigin accepts a canonical HTTPS origin scoped to the RP ID, or
+// loopback development on localhost. Configure an exact allow-list separately.
+func ValidOrigin(rp, origin string) bool {
 	u, err := url.Parse(origin)
 	if err != nil || u.User != nil || u.Host == "" || origin != u.Scheme+"://"+u.Host || strings.HasSuffix(u.Host, ":") {
 		return false
@@ -72,19 +74,35 @@ func validOrigin(rp, origin string) bool {
 	if host == "localhost" && rp == "localhost" {
 		return u.Scheme == "http" || u.Scheme == "https"
 	}
+	// A URL host ending in a number is parsed as IPv4, not a DNS suffix.
+	// Check the whole host before applying the public suffix rule to the RP.
+	last := host[strings.LastIndexByte(host, '.')+1:]
+	if strings.Trim(last, "0123456789") == "" {
+		return false
+	}
+	if hex, ok := strings.CutPrefix(last, "0x"); ok && strings.Trim(hex, "0123456789abcdef") == "" {
+		return false
+	}
 	_, err = publicsuffix.EffectiveTLDPlusOne(rp)
 	return err == nil && u.Scheme == "https"
 }
 
-func (b Binding) digest() ([32]byte, error) {
+// Validate checks the binding shape. It does not authenticate the caller.
+func (b Binding) Validate() error {
 	for _, s := range []string{b.RPID, b.Origin, b.Tenant, b.Account, b.Session, b.Action} {
 		if len(s) > 1024 || !utf8.ValidString(s) || strings.TrimSpace(s) != s || strings.ContainsRune(s, 0) {
-			return [32]byte{}, ErrInvalid
+			return ErrInvalid
 		}
 	}
-	if b.Account == "" || b.Tenant == "" || b.Session == "" || !validOrigin(b.RPID, b.Origin) ||
+	if b.Account == "" || b.Tenant == "" || b.Session == "" || !ValidOrigin(b.RPID, b.Origin) ||
 		b.Purpose < Register || b.Purpose > StepUp || (b.Purpose == StepUp) != (b.Action != "") {
-		return [32]byte{}, ErrInvalid
+		return ErrInvalid
+	}
+	return nil
+}
+func (b Binding) digest() ([32]byte, error) {
+	if err := b.Validate(); err != nil {
+		return [32]byte{}, err
 	}
 	data, err := json.Marshal(b)
 	if err != nil {
@@ -102,14 +120,24 @@ type PostgresStore struct {
 
 var _ Store = (*PostgresStore)(nil)
 
-func NewPostgresStore(pool *pgxpool.Pool, table pgx.Identifier, ttl time.Duration) (*PostgresStore, error) {
-	if pool == nil || len(table) < 1 || len(table) > 2 || ttl < time.Microsecond || ttl > 5*time.Minute {
-		return nil, errors.New("passkey: require pool, table and expiry between one microsecond and five minutes")
+func validTable(table pgx.Identifier) bool {
+	if len(table) < 1 || len(table) > 2 {
+		return false
 	}
 	for _, s := range table {
 		if len(s) == 0 || len(s) > 63 || strings.ContainsRune(s, 0) || !utf8.ValidString(s) {
-			return nil, errors.New("passkey: invalid table")
+			return false
 		}
+	}
+	return true
+}
+
+func NewPostgresStore(pool *pgxpool.Pool, table pgx.Identifier, ttl time.Duration) (*PostgresStore, error) {
+	if pool == nil || ttl < time.Microsecond || ttl > 5*time.Minute {
+		return nil, errors.New("passkey: require pool, table and expiry between one microsecond and five minutes")
+	}
+	if !validTable(table) {
+		return nil, errors.New("passkey: invalid table")
 	}
 	return &PostgresStore{pool: pool, table: table.Sanitize(), ttl: ttl.Microseconds()}, nil
 }
@@ -171,11 +199,14 @@ func (s *PostgresStore) Take(ctx context.Context, b Binding, handle string) ([]b
 
 // Prune deletes only expired rows in bounded batches.
 func (s *PostgresStore) Prune(ctx context.Context, limit int) (int64, error) {
+	return prune(ctx, s.pool, s.table, "handle", limit)
+}
+func prune(ctx context.Context, pool *pgxpool.Pool, table, key string, limit int) (int64, error) {
 	if limit < 1 || limit > 10000 {
 		return 0, ErrInvalid
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM `+s.table+` WHERE handle IN (
- SELECT handle FROM `+s.table+` WHERE expires_at<=clock_timestamp()
+	tag, err := pool.Exec(ctx, `DELETE FROM `+table+` WHERE `+key+` IN (
+ SELECT `+key+` FROM `+table+` WHERE expires_at<=clock_timestamp()
  ORDER BY expires_at LIMIT $1 FOR UPDATE SKIP LOCKED)`, limit)
 	if err != nil {
 		return 0, storeError(ctx)
