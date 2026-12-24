@@ -45,3 +45,24 @@ func TestBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestValidOriginDomain(t *testing.T) {
+	for _, test := range []struct {
+		rp, origin string
+		want       bool
+	}{
+		{"example.org", "https://login.example.org", true},
+		{"localhost", "http://localhost:8080", true},
+		{"127.0.0.1", "https://127.0.0.1", false},
+		{"192.0.2.1", "https://login.192.0.2.1", false},
+		{"0.1", "https://127.0.0.1", false},
+		{"::1", "https://[::1]", false},
+		{"example.0x1", "https://example.0x1", false},
+		{"example.0xg", "https://example.0xg", true},
+		{"example.org", "https://123.example.org", true},
+	} {
+		if ValidOrigin(test.rp, test.origin) != test.want {
+			t.Errorf("RP %q origin %q: want %t", test.rp, test.origin, test.want)
+		}
+	}
+}

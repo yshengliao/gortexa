@@ -11,6 +11,31 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.30.2] - 2026-12-24
+
+### Added
+
+- `auth/passkey/ceremony` verifies account-bound WebAuthn registration
+  and authentication. `passkey.NewSessions` supports session rotation,
+  single-use step-up authorisation and account-wide invalidation.
+- The storage crash recovery tests cover competing workers, pending work
+  after a publisher crash and stale results on three table layouts.
+
+### Upgrade
+
+- Existing services need no schema changes. To adopt Passkeys, provision
+  session storage separately from challenges. Verify enrolment and recovery
+  independently. See [session and rollback requirements](README.md#passkey-sessions-in-v0302).
+- `InvalidateAccount` clears sessions, including pending logins. It does
+  not cancel ceremony tickets. Recheck the account revision and credential
+  or enrolment grant in the transaction that saves the result.
+- Use a DNS domain as the RP ID. Numeric host suffixes are rejected.
+  Local development with `localhost` remains available.
+- Test coverage uses PostgreSQL 18 streaming replication and Chrome’s
+  virtual CTAP2 authenticator. Aurora PostgreSQL, Touch ID and physical
+  security keys remain untested. Check the target platform and recovery
+  policy before enabling production sign-in.
+
 ## [0.30.1] - 2026-12-24
 
 ### Added
@@ -634,7 +659,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.30.1...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.30.2...HEAD
+[0.30.2]: https://github.com/yshengliao/gortexa/compare/v0.30.1...v0.30.2
 [0.30.1]: https://github.com/yshengliao/gortexa/compare/v0.30.0...v0.30.1
 [0.30.0]: https://github.com/yshengliao/gortexa/compare/v0.29.10...v0.30.0
 [0.29.10]: https://github.com/yshengliao/gortexa/compare/v0.29.9...v0.29.10
