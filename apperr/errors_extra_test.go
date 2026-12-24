@@ -70,6 +70,22 @@ func TestTypedNilErrorDoesNotPanic(t *testing.T) {
 	}
 }
 
+func TestJoinedTypedNilUsesSafeInternalMessage(t *testing.T) {
+	var nilErr *apperr.Error
+	cause := stderrors.New("private details")
+	for _, err := range []error{stderrors.Join(nilErr, cause), stderrors.Join(cause, nilErr)} {
+		if got := apperr.ToGRPCStatus(err); got.Code() != codes.Internal || got.Message() != "internal error" {
+			t.Errorf("gRPC = %v", got)
+		}
+		if code, body := apperr.ToHTTP(err); code != 500 || body.Code != "internal" || body.Message != "internal error" {
+			t.Errorf("HTTP = %d %+v", code, body)
+		}
+		if got := apperr.ToMCP(err); !got.IsError || got.ErrorCategory != "internal" || got.Message != "internal error" {
+			t.Errorf("MCP = %+v", got)
+		}
+	}
+}
+
 func TestNonClientErrorCategoriesDoNotLeakCustomMessage(t *testing.T) {
 	secret := "acl backend said user=alice password=hunter2"
 	cases := []error{

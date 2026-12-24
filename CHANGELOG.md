@@ -11,6 +11,31 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-24
+
+### Added
+
+- `pghealth.ReadReplica` checks a write marker and reads application data in
+  one read-only snapshot. `FreshReplicaReadiness` fails closed.
+- `storage.NewLeaseWorkflow` binds ownership and allowed transitions to a
+  versioned claim. `outbox.NewMapped` supports existing event tables and
+  optional delivery past parked messages.
+- `auth/passkey.NewPostgresStore` stores single-use WebAuthn ceremony state.
+  Applications still verify credentials and manage sessions.
+
+### Fixed
+
+- Joining a typed-nil `*apperr.Error` with a plain error no longer panics
+  when gRPC, HTTP or MCP converts the result to a safe internal error.
+
+### Upgrade
+
+- All additions are opt-in. Keep the existing queue constructors unless
+  every writer follows the new contract. Configure `SkipParked` consistently
+  across dispatchers. One permissive worker can change delivery order for
+  the whole table. Review the
+  [rollout and rollback notes](README.md#upgrading-to-v0301).
+
 ## [0.30.0] - 2026-12-24
 
 ### Added
@@ -609,7 +634,9 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.29.10...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.30.1...HEAD
+[0.30.1]: https://github.com/yshengliao/gortexa/compare/v0.30.0...v0.30.1
+[0.30.0]: https://github.com/yshengliao/gortexa/compare/v0.29.10...v0.30.0
 [0.29.10]: https://github.com/yshengliao/gortexa/compare/v0.29.9...v0.29.10
 [0.29.9]: https://github.com/yshengliao/gortexa/compare/v0.29.8...v0.29.9
 [0.29.8]: https://github.com/yshengliao/gortexa/compare/v0.29.7...v0.29.8

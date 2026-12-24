@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/yshengliao/gortexa/storage/internal/pgmapping"
 )
 
 type Config struct {
@@ -28,12 +29,19 @@ type Message struct {
 }
 
 type Store struct {
-	pool  *pgxpool.Pool
-	table string
-	cfg   Config
+	pool    *pgxpool.Pool
+	table   string
+	cfg     Config
+	mapping Mapping
+	sql     statements
+	mapped  bool
 }
 
 func New(pool *pgxpool.Pool, c Config) (*Store, error) {
+	return newStore(pool, c, defaultMapping, false)
+}
+
+func newStore(pool *pgxpool.Pool, c Config, m Mapping, mapped bool) (*Store, error) {
 	if pool == nil || len(c.Table) < 1 || len(c.Table) > 2 || c.PublishTimeout <= 0 || c.Lease.Microseconds() <= c.PublishTimeout.Microseconds() || c.MaxAttempts < 1 || c.MaxAttempts > 1_000_000 || c.Backoff < time.Microsecond || c.MaxBackoff < c.Backoff {
 		return nil, errors.New("outbox: require pool, table, bounded retries and publish timeout shorter than lease")
 	}
@@ -42,12 +50,25 @@ func New(pool *pgxpool.Pool, c Config) (*Store, error) {
 			return nil, errors.New("outbox: invalid table")
 		}
 	}
-	return &Store{pool: pool, table: c.Table.Sanitize(), cfg: c}, nil
+	table := c.Table.Sanitize()
+	queries, err := compile(table, m)
+	if err != nil {
+		return nil, err
+	}
+	if !mapped {
+		// Preserve legacy state defaults, column grants and domains over bytea.
+		queries.enqueue = "INSERT INTO " + table + " (id,ordering_key,payload) VALUES ($1,$2,$3)"
+	}
+	return &Store{pool: pool, table: table, cfg: c, mapping: m, sql: queries, mapped: mapped}, nil
 }
 
 // Schema returns the table DDL for a caller-managed migration. Add indexes
 // for pending due times and (ordering_key, seq) as the workload requires.
+// A store opened with NewMapped returns an empty string.
 func (s *Store) Schema() string {
+	if s.mapped {
+		return ""
+	}
 	return `CREATE TABLE ` + s.table + ` (
  seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
  id text PRIMARY KEY, ordering_key text NOT NULL, payload bytea NOT NULL,
@@ -61,6 +82,29 @@ func (s *Store) Schema() string {
 // Enqueue belongs in the same transaction as the business write. Acquire
 // multiple ordering keys in a consistent order to avoid deadlocks.
 func (s *Store) Enqueue(ctx context.Context, tx pgx.Tx, m Message) error {
+	return s.EnqueueEvent(ctx, tx, Event{Message: m})
+}
+
+// EnqueueEvent binds metadata and payload in the caller's transaction.
+func (s *Store) EnqueueEvent(ctx context.Context, tx pgx.Tx, m Event) error {
+	// QueryExecModeExec cannot infer a JSONB target from []byte. A plain
+	// string sends JSON text without a bytea hex prefix.
+	var payload any = m.Payload
+	if s.mapping.JSONB {
+		payload = string(m.Payload)
+	}
+	args := []any{m.ID, m.Key, payload}
+	if s.mapped {
+		args = append(args, s.mapping.Pending)
+	}
+	if s.mapping.EventType != "" {
+		if !pgmapping.Valid(m.EventType) || !pgmapping.Valid(m.AggregateType) || !pgmapping.Valid(m.Key) {
+			return errors.New("outbox: aggregate key, type and event type required")
+		}
+		args = append(args, m.AggregateType, m.EventType)
+	} else if m.EventType != "" || m.AggregateType != "" {
+		return errors.New("outbox: metadata columns not mapped")
+	}
 	if tx == nil || m.ID == "" || m.Payload == nil {
 		return errors.New("outbox: transaction, ID and payload required")
 	}
@@ -71,9 +115,12 @@ func (s *Store) Enqueue(ctx context.Context, tx pgx.Tx, m Message) error {
 			return fmt.Errorf("outbox order: %w", err)
 		}
 	}
-	_, err := tx.Exec(ctx, "INSERT INTO "+s.table+" (id,ordering_key,payload) VALUES ($1,$2,$3)", m.ID, m.Key, m.Payload)
+	tag, err := tx.Exec(ctx, s.sql.enqueue, args...)
 	if err != nil {
 		return fmt.Errorf("enqueue: %w", err)
+	}
+	if s.mapped && tag.RowsAffected() != 1 {
+		return errors.New("outbox: check payload mapping and insert policy")
 	}
 	return nil
 }
@@ -85,25 +132,26 @@ var ErrStale = errors.New("outbox: lost claim")
 // with backoff or parked and returned to the caller. Continue polling for
 // unrelated keys. Publishers must honour ctx and deduplicate by message ID.
 func (s *Store) Dispatch(ctx context.Context, publish func(context.Context, Message) error) (bool, error) {
+	if publish == nil || s.mapping.EventType != "" {
+		return false, errors.New("outbox: compatible message publisher required")
+	}
+	return s.DispatchEvent(ctx, func(ctx context.Context, e Event) error { return publish(ctx, e.Message) })
+}
+
+// DispatchEvent includes metadata and uses the same lease and retry path as Dispatch.
+func (s *Store) DispatchEvent(ctx context.Context, publish func(context.Context, Event) error) (bool, error) {
 	if publish == nil {
 		return false, errors.New("outbox: publisher required")
 	}
 	deadline := time.Now().Add(s.cfg.PublishTimeout)
-	var m Message
+	var m Event
 	var seq, version int64
 	var attempts int
-	err := s.pool.QueryRow(ctx, `WITH candidate AS (
-  SELECT q.seq FROM `+s.table+` q
-  WHERE q.state='pending' AND q.due_at<=clock_timestamp()
-   AND (q.lease_until IS NULL OR q.lease_until<=clock_timestamp())
-   AND (q.ordering_key='' OR NOT EXISTS (
-    SELECT 1 FROM `+s.table+` prior WHERE prior.ordering_key=q.ordering_key
-     AND prior.seq<q.seq AND prior.state<>'delivered'))
-  ORDER BY q.due_at,q.seq LIMIT 1 FOR UPDATE OF q SKIP LOCKED
- ) UPDATE `+s.table+` w SET version=w.version+1,
- lease_until=clock_timestamp()+$1::bigint * interval '1 microsecond'
- FROM candidate WHERE w.seq=candidate.seq
- RETURNING w.id,w.ordering_key,w.payload,w.seq,w.version,w.attempts`, s.cfg.Lease.Microseconds()).Scan(&m.ID, &m.Key, &m.Payload, &seq, &version, &attempts)
+	fields := []any{&m.ID, &m.Key, &m.Payload, &seq, &version, &attempts}
+	if s.mapping.EventType != "" {
+		fields = append(fields, &m.AggregateType, &m.EventType)
+	}
+	err := s.pool.QueryRow(ctx, s.sql.claim, s.cfg.Lease.Microseconds(), s.mapping.Pending, s.mapping.Delivered, s.mapping.SkipParked, s.mapping.Parked).Scan(fields...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -117,24 +165,19 @@ func (s *Store) Dispatch(ctx context.Context, publish func(context.Context, Mess
 	}
 	failure := publish(send, m)
 	cancel()
-	state := "delivered"
+	state := s.mapping.Delivered
 	var delay time.Duration
 	if failure != nil {
-		state = "parked"
+		state = s.mapping.Parked
 		if attempts+1 < s.cfg.MaxAttempts {
-			state = "pending"
+			state = s.mapping.Pending
 			delay = s.cfg.Backoff
 			for i := 0; i < attempts && delay < s.cfg.MaxBackoff; i++ {
 				delay += min(delay, s.cfg.MaxBackoff-delay)
 			}
 		}
 	}
-	tag, err := s.pool.Exec(ctx, `WITH locked AS MATERIALIZED (
- SELECT seq,lease_until FROM `+s.table+` WHERE seq=$1 AND version=$2 AND state='pending' FOR UPDATE
- ) UPDATE `+s.table+` w SET state=$3,lease_until=NULL,attempts=w.attempts+1,
- due_at=clock_timestamp()+$4::bigint * interval '1 microsecond',
- delivered_at=CASE WHEN $3='delivered' THEN clock_timestamp() END
- FROM locked WHERE w.seq=locked.seq AND locked.lease_until>clock_timestamp()`, seq, version, state, delay.Microseconds())
+	tag, err := s.pool.Exec(ctx, s.sql.finish, seq, version, state, delay.Microseconds(), s.mapping.Pending, s.mapping.Delivered)
 	if err != nil {
 		return true, errors.Join(failure, fmt.Errorf("outbox finish: %w", err))
 	}
@@ -146,7 +189,7 @@ func (s *Store) Dispatch(ctx context.Context, publish func(context.Context, Mess
 
 // Counts is for a periodic background refresh, outside the scrape path.
 func (s *Store) Counts(ctx context.Context) (pending, parked int64, err error) {
-	err = s.pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE state='pending'),count(*) FILTER (WHERE state='parked') FROM "+s.table+" WHERE state<>'delivered'").Scan(&pending, &parked)
+	err = s.pool.QueryRow(ctx, s.sql.counts, s.mapping.Pending, s.mapping.Parked, s.mapping.Delivered).Scan(&pending, &parked)
 	return
 }
 
@@ -155,7 +198,7 @@ func (s *Store) Parked(ctx context.Context, limit int) ([]string, error) {
 	if limit < 1 || limit > 1000 {
 		return nil, errors.New("outbox: limit outside 1..1000")
 	}
-	rows, err := s.pool.Query(ctx, "SELECT id FROM "+s.table+" WHERE state='parked' ORDER BY seq LIMIT $1", limit)
+	rows, err := s.pool.Query(ctx, s.sql.parked, limit, s.mapping.Parked)
 	if err != nil {
 		return nil, fmt.Errorf("list parked: %w", err)
 	}
@@ -163,7 +206,7 @@ func (s *Store) Parked(ctx context.Context, limit int) ([]string, error) {
 }
 
 func (s *Store) Redrive(ctx context.Context, id string) (bool, error) {
-	tag, err := s.pool.Exec(ctx, "UPDATE "+s.table+" SET state='pending',attempts=0,due_at=clock_timestamp() WHERE state='parked' AND id=$1", id)
+	tag, err := s.pool.Exec(ctx, s.sql.redrive, id, s.mapping.Pending, s.mapping.Parked)
 	return tag.RowsAffected() == 1, err
 }
 
@@ -172,9 +215,6 @@ func (s *Store) Prune(ctx context.Context, age time.Duration, limit int) (int64,
 	if age < time.Microsecond || limit < 1 || limit > 10000 {
 		return 0, errors.New("outbox: positive retention and limit within 1..10000 required")
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM `+s.table+` WHERE seq IN (
- SELECT seq FROM `+s.table+` WHERE state='delivered'
- AND delivered_at<=clock_timestamp()-$1::bigint * interval '1 microsecond'
- ORDER BY delivered_at,seq LIMIT $2 FOR UPDATE SKIP LOCKED)`, age.Microseconds(), limit)
+	tag, err := s.pool.Exec(ctx, s.sql.prune, age.Microseconds(), limit, s.mapping.Delivered)
 	return tag.RowsAffected(), err
 }

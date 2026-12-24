@@ -12,6 +12,8 @@ import (
 	"github.com/yshengliao/gortexa/health"
 )
 
+const roleQuery = "SELECT pg_catalog.pg_is_in_recovery(), pg_catalog.current_setting('transaction_read_only')::boolean"
+
 type Options struct {
 	Timeout       time.Duration
 	RequireWriter bool
@@ -69,7 +71,7 @@ func readiness(db Querier, opts Options, replica bool) (health.Check, error) {
 			busy = float64(s.AcquiredConns()) >= float64(s.MaxConns())*opts.Saturation
 		}
 		var recovery, readOnly bool
-		err := db.QueryRow(ctx, "SELECT pg_catalog.pg_is_in_recovery(), pg_catalog.current_setting('transaction_read_only')::boolean").Scan(&recovery, &readOnly)
+		err := db.QueryRow(ctx, roleQuery).Scan(&recovery, &readOnly)
 		if err != nil || ctx.Err() != nil || replica && (!recovery || !readOnly) || opts.RequireWriter && (recovery || readOnly) {
 			return health.Unhealthy
 		}

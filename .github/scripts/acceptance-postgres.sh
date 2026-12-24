@@ -26,6 +26,10 @@ ready(){
  return 1
 }
 ready "$primary"
+sql() {
+  docker exec "$1" psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d gortexa -c "$2"
+}
+sql "$primary" "CREATE TABLE proof(marker text PRIMARY KEY, value int NOT NULL)"
 docker exec -u postgres "$primary" sh -ec 'echo "host replication postgres samenet trust" >> "$PGDATA/pg_hba.conf"; pg_ctl reload -D "$PGDATA"'
 standby=$(docker run "${options[@]}" --entrypoint bash postgres:18 -ec '
  mkdir -p "$PGDATA"; chown postgres:postgres "$PGDATA"; chmod 0700 "$PGDATA"
@@ -37,13 +41,28 @@ check(){
  db=$(docker port "$1" 5432/tcp)
  [[ $db = 127.0.0.1:* ]]
  echo "Checking $2"
- POSTGRES_ROLE_TEST_DSN="postgres://postgres@$db/gortexa?sslmode=disable" POSTGRES_EXPECT_ROLE="$2" CI=true make -s -f Makefile -f - gate <<'MAKE'
+ POSTGRES_ROLE_TEST_DSN="postgres://postgres@$db/gortexa?sslmode=disable" POSTGRES_EXPECT_ROLE="$2" POSTGRES_EXPECT_MARKER="${3:-}" CI=true make -s -f Makefile -f - gate <<'MAKE'
 gate:
 	go test -race -count=1 -tags integration -run '^TestPostgreSQLServerRole$$' -v ./storage ./storage/pghealth
 MAKE
 }
 check "$primary" writer
-check "$standby" standby
+# A committed marker must not authorise reads until this replica sees it.
+sql "$standby" "SELECT pg_wal_replay_pause()"
+for _ in {1..60}; do
+  [[ $(sql "$standby" 'SELECT pg_get_wal_replay_pause_state()') = paused ]] && break
+  sleep 0.2
+done
+[[ $(sql "$standby" 'SELECT pg_get_wal_replay_pause_state()') = paused ]]
+sql "$primary" "INSERT INTO proof VALUES ('batch-1',42)"
+check "$standby" standby behind
+sql "$standby" "SELECT pg_wal_replay_resume()"
+for _ in {1..60}; do
+  [[ $(sql "$standby" 'SELECT count(*) FROM proof') = 1 ]] && break
+  sleep 0.2
+done
+[[ $(sql "$standby" 'SELECT count(*) FROM proof') = 1 ]] || { echo "Standby has not replayed the marker" >&2; exit 1; }
+check "$standby" standby visible
 docker stop -t 4 "$primary" >/dev/null
 primary=
 docker exec -u postgres "$standby" sh -ec 'pg_ctl promote -w -t 15 -D "$PGDATA"'
