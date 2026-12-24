@@ -126,16 +126,28 @@ releases=$history$'\nv0.30.1'
 reject
 releases=$history$'\nv0.30.0'
 accept v0.30.1 v0.30.0
+reject v0.30.2
 divergent=v0.30.0
 reject
 divergent=""
 releases=$releases$'\nv0.30.1'
+accept v0.30.2 v0.30.1
+reject v0.30.1
+reject v0.30.3
+GITHUB_HEAD_REF=codex/v0.30.2-acceptance
+accept v0.30.2 v0.30.1
+GITHUB_HEAD_REF=""
+divergent=v0.30.1
+reject
+divergent=""
+releases=$releases$'\nv0.30.2'
 GITHUB_REF_TYPE=tag
-for version in v0.30.1 v0.30.0 v0.29.10; do
+for version in v0.30.2 v0.30.1 v0.30.0 v0.29.10; do
   GITHUB_REF_NAME=$version
   head=$version
   printf '## [Unreleased]\n## [%s]\n' "${version#v}" > CHANGELOG.md
   case $version in
+    v0.30.2) accept "$version" v0.30.1 ;;
     v0.30.1) accept "$version" v0.30.0 ;;
     v0.30.0) accept "$version" v0.29.10 ;;
     v0.29.10) head=1b40444fa90334804edc4480ae7caa9dcafd3638; accept "$version" v0.29.9 ;;

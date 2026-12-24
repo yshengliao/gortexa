@@ -3,13 +3,17 @@ package interceptor_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
+	"github.com/yshengliao/gortexa/apperr"
 	"github.com/yshengliao/gortexa/auth"
 	"github.com/yshengliao/gortexa/interceptor"
 )
@@ -88,5 +92,21 @@ func TestRecoveryStreamLogsMintedRequestID(t *testing.T) {
 	}
 	if !strings.Contains(logged, minted) {
 		t.Fatalf("stream panic log line is missing the minted request_id %q; got: %s", minted, logged)
+	}
+}
+
+func TestRecoveryJoinedTypedNil(t *testing.T) {
+	var nilErr *apperr.Error
+	cause := errors.New("private details")
+	for _, err := range []error{errors.Join(nilErr, cause), errors.Join(cause, nilErr)} {
+		_, unary := interceptor.Recovery(nil)(t.Context(), nil, unaryInfo("/svc/Unary"),
+			func(context.Context, any) (any, error) { return nil, err })
+		stream := interceptor.RecoveryStream(nil)(nil, &fakeStream{ctx: t.Context()}, streamInfo(),
+			func(any, grpc.ServerStream) error { return err })
+		for name, result := range map[string]error{"unary": unary, "stream": stream} {
+			if got := status.Convert(result); got.Code() != codes.Internal || got.Message() != "internal error" {
+				t.Errorf("%s = %v", name, got)
+			}
+		}
 	}
 }

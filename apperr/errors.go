@@ -109,6 +109,10 @@ func (e *Error) With(key string, val any) *Error {
 func (e *Error) Fields() map[string]any { return e.fields }
 
 func (e *Error) Error() string {
+	// errors.Join formats every non-nil interface, including typed nils.
+	if e == nil {
+		return Default.internal().SafeMessage
+	}
 	if e.cause != nil {
 		return fmt.Sprintf("%s: %s: %v", e.Category, e.Msg, e.cause)
 	}
