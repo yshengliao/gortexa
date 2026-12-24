@@ -11,6 +11,22 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.30.4] - 2026-12-25
+
+### Fixed
+
+- `gortexa create --framework-version` reports the project it built and
+  no longer suggests changing to a temporary directory. Plain `create`
+  still writes the next command to standard output.
+- `gortexa bench --out` checks for an existing path or a missing parent
+  before reading a baseline or starting the benchmarks. It still creates
+  the output exclusively, so a file created during measurement is safe.
+
+### Upgrade
+
+- Install the new CLI in a separate directory to try these changes.
+  Services using v0.30.3 can keep their current module version.
+
 ## [0.30.3] - 2026-12-25
 
 ### Fixed

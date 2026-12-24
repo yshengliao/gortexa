@@ -102,6 +102,18 @@ func (o benchOptions) run(cmd *cobra.Command, root string) error {
 	if o.race && o.compare != "" {
 		return errors.New("race-instrumented timings cannot be compared")
 	}
+	// Reject known output conflicts before measuring. The final O_EXCL open
+	// still protects a file created after this check.
+	if o.output != "" {
+		if _, err := os.Lstat(o.output); err == nil {
+			return &os.PathError{Op: "create", Path: o.output, Err: os.ErrExist}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if _, err := os.Stat(filepath.Dir(o.output)); err != nil {
+			return err
+		}
+	}
 	dir, err := os.MkdirTemp("", "gortexa-bench-*")
 	if err != nil {
 		return err

@@ -58,7 +58,12 @@ func newCreateCmd() *cobra.Command {
 				}
 				return migrateProject(cmd, layout, module, dest, framework, false, true)
 			}
-			return createProject(dest, module, repo, ref)
+			if err := createProject(dest, module, repo, ref); err != nil {
+				return err
+			}
+			// The project already exists even if the next-step hint cannot be printed.
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n==> created %s\n    next: cd %s && make bootstrap && make gen && make run\n", dest, dest)
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&framework, "framework-version", "", "use a released Go module instead of copying the framework")
@@ -183,8 +188,6 @@ func createProject(dest, module, repo, ref string) error {
 	if err := runCmd(dest, "git", "init", "-q", "-b", "main"); err != nil {
 		fmt.Fprintln(os.Stderr, "warning: git init failed:", err)
 	}
-	fmt.Printf("\n==> created %s\n", dest)
-	fmt.Printf("    next: cd %s && make bootstrap && make gen && make run\n", dest)
 	return nil
 }
 
