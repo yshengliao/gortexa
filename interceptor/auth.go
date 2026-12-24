@@ -29,14 +29,14 @@ func AuthWith(authr authpkg.Authenticator, skip SkipFunc, metrics ...*observabil
 		if skip != nil && skip(info.FullMethod) {
 			return handler(ctx, req)
 		}
-		ctx, err := authr.Authenticate(ctx)
+		authenticated, err := authr.Authenticate(ctx)
 		if err != nil {
 			if gm != nil {
 				gm.AuthDenied.Add(ctx, 1, metric.WithAttributes(attribute.String("method", info.FullMethod), attribute.String("reason", authReason(err))))
 			}
 			return nil, err
 		}
-		return handler(ctx, req)
+		return handler(authenticated, req)
 	}
 }
 

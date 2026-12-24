@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
@@ -210,7 +211,10 @@ const maxForwardedMessageBytes = 4096
 // valid UTF-8) and marks the cut.
 func boundForwarded(s string) string {
 	if len(s) <= maxForwardedMessageBytes {
-		return s
+		if utf8.ValidString(s) {
+			return s
+		}
+		return strings.ToValidUTF8(s, "?")
 	}
 	return strings.ToValidUTF8(s[:maxForwardedMessageBytes], "") + "…(truncated)"
 }

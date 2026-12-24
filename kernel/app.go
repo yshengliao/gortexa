@@ -280,6 +280,11 @@ func New(opts ...Option) (*App, error) {
 			return nil, fmt.Errorf("kernel: WithResource requires a non-nil closer")
 		}
 	}
+	for _, fn := range ac.shutdownFns {
+		if fn == nil {
+			return nil, fmt.Errorf("kernel: WithShutdownHook requires a non-nil hook")
+		}
+	}
 	slices.Reverse(ac.resources)
 	a := &App{
 		proxies:     proxies,

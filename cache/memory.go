@@ -65,7 +65,7 @@ func (c *memoryCache) janitor() {
 		case now := <-ticker.C:
 			c.mu.Lock()
 			for k, e := range c.items {
-				if !e.expiresAt.IsZero() && now.After(e.expiresAt) {
+				if !e.expiresAt.IsZero() && !now.Before(e.expiresAt) {
 					delete(c.items, k)
 				}
 			}
@@ -82,7 +82,7 @@ func (c *memoryCache) Get(_ context.Context, key string) ([]byte, error) {
 	if closed {
 		return nil, errMemoryClosed
 	}
-	if !ok || (!e.expiresAt.IsZero() && time.Now().After(e.expiresAt)) {
+	if !ok || (!e.expiresAt.IsZero() && !time.Now().Before(e.expiresAt)) {
 		return nil, ErrCacheMiss
 	}
 	// Return a copy so a caller mutating the result can't corrupt the stored
@@ -144,7 +144,7 @@ func (c *memoryCache) evictOne() {
 		if visited == 0 {
 			victim = k
 		}
-		if !e.expiresAt.IsZero() && now.After(e.expiresAt) {
+		if !e.expiresAt.IsZero() && !now.Before(e.expiresAt) {
 			victim = k
 			break
 		}

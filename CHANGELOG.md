@@ -11,6 +11,28 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.30.3] - 2026-12-25
+
+### Fixed
+
+- `kernel.New` rejects nil shutdown hooks before it takes ownership of
+  resources. A nil hook could interrupt shutdown and skip later callbacks.
+- `pgtest.Guard` validates the database name pattern before matching the
+  entire name. A malformed pattern can no longer match a partial name.
+- Client-visible authentication and validation messages now remain valid
+  UTF-8 across gRPC, HTTP and MCP. Rejected authentication attempts use
+  the original request context for the denial counter.
+- In-memory entries expire at their deadline. Reads without a TTL still
+  avoid reading the clock.
+- Configuration validation rejects non-finite sampling ratios. The tracing
+  sampler treats a directly supplied NaN as zero.
+
+### Upgrade
+
+- Omit unset shutdown hooks, use a finite `observ.sample_ratio` and check
+  that test database patterns compile on their own and cannot match an
+  empty string. No database migration is required.
+
 ## [0.30.2] - 2026-12-24
 
 ### Added

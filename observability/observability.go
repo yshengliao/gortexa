@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -262,7 +263,7 @@ func knownMethod(fullMethod string) bool {
 
 func clampRatio(r float64) float64 {
 	switch {
-	case r <= 0:
+	case math.IsNaN(r), r <= 0:
 		return 0
 	case r >= 1:
 		return 1

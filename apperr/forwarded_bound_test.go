@@ -3,9 +3,11 @@ package apperr_test
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	apperr "github.com/yshengliao/gortexa/apperr"
 )
@@ -41,5 +43,24 @@ func TestForwardedMessageIsBounded(t *testing.T) {
 	// Short messages are untouched.
 	if msg := apperr.ToGRPCStatus(apperr.New(apperr.CatInvalidArgument, "id required")).Message(); msg != "id required" {
 		t.Errorf("short message altered: %q", msg)
+	}
+}
+
+func TestForwardedMessageEncoding(t *testing.T) {
+	for _, cat := range []apperr.Category{apperr.CatInvalidArgument, apperr.CatUnauthenticated} {
+		for _, size := range []int{0, 4094, 4095, 4096} {
+			for _, suffix := range []string{"\xff", "界", "a"} {
+				input := strings.Repeat("a", size) + suffix
+				err := apperr.New(cat, input)
+				s := apperr.ToGRPCStatus(err)
+				_, body := apperr.ToHTTP(err)
+				if _, e := proto.Marshal(s.Proto()); e != nil || !utf8.ValidString(s.Message()) || s.Message() != body.Message || body.Message != apperr.ToMCP(err).Message {
+					t.Errorf("category=%s bytes=%d invalid encoding or different messages: %v", cat, len(input), e)
+				}
+				if len(input) <= 4096 && utf8.ValidString(input) && input != s.Message() {
+					t.Error("valid input changed")
+				}
+			}
+		}
 	}
 }
