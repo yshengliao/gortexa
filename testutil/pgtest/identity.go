@@ -45,11 +45,17 @@ func GuardCluster(cfg *pgxpool.Config, t Target) error {
 // Guard installs a check on every physical connection, before any existing
 // AfterConnect setup. Use a restricted database name pattern and test-only role.
 func Guard(cfg *pgxpool.Config, database, user string, major int) error {
-	re, err := regexp.Compile("^(?:" + database + ")$")
+	re, err := regexp.Compile(database)
 	if err != nil || re.MatchString("") {
 		return errIdentity
 	}
-	return guard(cfg, Target{User: user, Major: major}, re.MatchString)
+	// Match the whole name without changing the caller's expression.
+	// Prefer a full match even when an earlier alternative is a prefix.
+	re.Longest()
+	return guard(cfg, Target{User: user, Major: major}, func(db string) bool {
+		loc := re.FindStringIndex(db)
+		return loc != nil && loc[0] == 0 && loc[1] == len(db)
+	})
 }
 
 func guard(cfg *pgxpool.Config, t Target, matches func(string) bool) error {

@@ -41,3 +41,11 @@ func TestResourceOwnershipAndOrder(t *testing.T) {
 		t.Fatalf("close order %v", order)
 	}
 }
+
+func TestRejectNilHookBeforeOwnership(t *testing.T) {
+	called := false
+	app, err := kernel.New(kernel.WithoutInterceptors(), kernel.WithResource(func(context.Context) error { called = true; return nil }), kernel.WithShutdownHook(nil))
+	if err == nil || app != nil || called {
+		t.Fatal("nil shutdown hook accepted or resource consumed")
+	}
+}

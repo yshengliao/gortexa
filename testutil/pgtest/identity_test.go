@@ -67,3 +67,30 @@ func TestClusterConfiguration(t *testing.T) {
 		t.Fatal("port changed by before hook")
 	}
 }
+
+func TestGuardRequiresCompletePatternAndName(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, db string
+		accept      bool
+	}{
+		{"test_one)|(test_two", "test_one", false},
+		{"test_one|test_two", "test_one", true},
+		{"test_one|test_two", "test_two", true},
+		{"test_one|test_two", "test_one_more", false},
+		{"test_one|test_two", "other_test_two", false},
+		{"test|test_one", "test_one", true},
+		{"test.*|", "test_one", false},
+	} {
+		cfg, err := pgxpool.ParseConfig("postgres://fixture@127.0.0.1/" + tc.db + "?sslmode=disable")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = pgtest.Guard(cfg, tc.pattern, "fixture", 18)
+		if (err == nil) != tc.accept {
+			t.Errorf("pattern %q db %q accepted=%v", tc.pattern, tc.db, err == nil)
+		}
+		if err != nil && (cfg.BeforeConnect != nil || cfg.AfterConnect != nil) {
+			t.Fatal("guard modified callbacks on error")
+		}
+	}
+}

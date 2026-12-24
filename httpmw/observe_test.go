@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -131,5 +132,35 @@ func TestRecoverDoesNotRewriteCommittedResponses(t *testing.T) {
 			}()
 			h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
 		})
+	}
+}
+
+func TestTracingPreservesMultipartCleanup(t *testing.T) {
+	for _, wrap := range []func(http.Handler) http.Handler{httpmw.Tracing, func(h http.Handler) http.Handler { return httpmw.RequestID(httpmw.Tracing(h)) }} {
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		part, err := writer.CreateFormFile("pic", "example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = part.Write([]byte("demo")); err != nil {
+			t.Fatal(err)
+		}
+		if err = writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/upload", &body)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		var parsed *multipart.Form
+		wrap(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			if err := r.ParseMultipartForm(0); err != nil {
+				t.Fatal(err)
+			}
+			parsed = r.MultipartForm
+			t.Cleanup(func() { _ = parsed.RemoveAll() })
+		})).ServeHTTP(httptest.NewRecorder(), req)
+		if parsed == nil || req.MultipartForm != parsed {
+			t.Error("original request cannot clean up the uploaded file")
+		}
 	}
 }

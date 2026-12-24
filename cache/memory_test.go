@@ -237,3 +237,24 @@ func TestMemoryCacheUnboundedOptIn(t *testing.T) {
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }
+
+func TestMemoryExpiryBoundary(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, err := cache.NewInMemory(config.CacheConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		if err := c.Set(t.Context(), "edge", []byte("value"), time.Second); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second - time.Nanosecond)
+		if _, err := c.Get(t.Context(), "edge"); err != nil {
+			t.Fatalf("premature miss: %v", err)
+		}
+		time.Sleep(time.Nanosecond)
+		if _, err := c.Get(t.Context(), "edge"); !errors.Is(err, cache.ErrCacheMiss) {
+			t.Fatalf("expected miss at TTL, got %v", err)
+		}
+	})
+}

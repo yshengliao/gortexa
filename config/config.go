@@ -512,6 +512,9 @@ func (c *Config) validate(requireJWT bool) error {
 	if c.Server.MaxHeaderBytes < 0 {
 		errs = append(errs, "server.max_header_bytes must not be negative")
 	}
+	if math.IsNaN(c.Observ.SampleRatio) || math.IsInf(c.Observ.SampleRatio, 0) {
+		errs = append(errs, "observ.sample_ratio must be finite")
+	}
 	if math.IsNaN(c.Server.RateLimit.RPS) || math.IsInf(c.Server.RateLimit.RPS, 0) || c.Server.RateLimit.RPS < 0 {
 		errs = append(errs, "server.rate_limit.rps must be a finite non-negative number")
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,7 @@ func TestClampRatio(t *testing.T) {
 		want float64
 	}{
 		{name: "negative clamps to zero", in: -0.5, want: 0},
+		{name: "not a number", in: math.NaN(), want: 0},
 		{name: "zero", in: 0, want: 0},
 		{name: "above one clamps to one", in: 2.5, want: 1},
 		{name: "exactly one", in: 1, want: 1},

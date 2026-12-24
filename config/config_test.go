@@ -263,3 +263,17 @@ func TestGovernanceRequiresExplicitZero(t *testing.T) {
 		t.Error("accepted empty RPS")
 	}
 }
+
+func TestRejectNonFiniteSampling(t *testing.T) {
+	for _, v := range []string{"NaN", "+Inf", "-Inf"} {
+		c, err := config.BuildUnvalidated(config.WithEnviron(func() []string {
+			return []string{"GORTEXA_AUTH__JWT_SECRET=" + validSecret, "GORTEXA_OBSERV__SAMPLE_RATIO=" + v}
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = c.Validate(); err == nil {
+			t.Errorf("accepted non-finite sample ratio %v", c.Observ.SampleRatio)
+		}
+	}
+}
