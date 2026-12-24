@@ -11,7 +11,7 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
-The next release targets v0.30.2.
+## [0.30.2] - 2026-12-24
 
 ### Added
 
@@ -659,7 +659,8 @@ Released 2026-09-06. Earlier history is in the
 [GitHub releases](https://github.com/yshengliao/gortexa/releases) and the tag
 compare links below.
 
-[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.30.1...HEAD
+[Unreleased]: https://github.com/yshengliao/gortexa/compare/v0.30.2...HEAD
+[0.30.2]: https://github.com/yshengliao/gortexa/compare/v0.30.1...v0.30.2
 [0.30.1]: https://github.com/yshengliao/gortexa/compare/v0.30.0...v0.30.1
 [0.30.0]: https://github.com/yshengliao/gortexa/compare/v0.29.10...v0.30.0
 [0.29.10]: https://github.com/yshengliao/gortexa/compare/v0.29.9...v0.29.10
