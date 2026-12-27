@@ -11,6 +11,16 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+### Security
+
+- Update pgx to v5.14.1 in the framework and development tools. With
+  `sslmode=verify-ca` and no configured root certificate, pgx now checks
+  the database hostname against the server certificate
+  ([CVE-2026-160082](https://github.com/jackc/pgx/security/advisories/GHSA-w722-7wvf-5whx)).
+  If a connection stops working, use a hostname covered by the certificate
+  and prefer `sslmode=verify-full`. The pool still uses the extended query
+  protocol.
+
 ## [0.30.4] - 2026-12-25
 
 ### Fixed
