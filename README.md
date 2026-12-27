@@ -61,7 +61,7 @@ In an empty directory, run `bash --noprofile --norc` on its own first. A failed 
 
 ```bash
 set -euo pipefail
-GORTEXA_VERSION="v0.30.4"
+GORTEXA_VERSION="v0.30.5"
 export GOTOOLCHAIN=auto
 work=$(mktemp -d "$HOME/gortexa.XXXXXXXX")
 git clone --depth 1 --branch "$GORTEXA_VERSION" https://github.com/yshengliao/gortexa.git "$work/src"
@@ -69,7 +69,7 @@ git -C "$work/src" rev-parse HEAD
 cat "$work/src/install.sh"
 ```
 
-Compare the commit with the [release tag](https://github.com/yshengliao/gortexa/tree/v0.30.4) and review the installer before continuing. It checks the local tag and tool manifests. Its Go proxy settings apply only to the installer process. It leaves persistent Go settings alone. The installer uses proxy.golang.org with direct fallback and sum.golang.org. If policy requires an internal mirror, replace the installer step with `go -C "$work/src/tools" install tool` under your approved Go settings.
+Compare the commit with the [release tag](https://github.com/yshengliao/gortexa/tree/v0.30.5) and review the installer before continuing. It checks the local tag and tool manifests. Its Go proxy settings apply only to the installer process. It leaves persistent Go settings alone. The installer uses proxy.golang.org with direct fallback and sum.golang.org. If policy requires an internal mirror, replace the installer step with `go -C "$work/src/tools" install tool` under your approved Go settings.
 
 ```bash
 mkdir "$work/bin"
@@ -119,13 +119,13 @@ and replace `example.com/myservice` with your module path.
 
 ```bash
 go mod init example.com/myservice
-go get github.com/yshengliao/gortexa@v0.30.4
+go get github.com/yshengliao/gortexa@v0.30.5
 ```
 
-Use this command only to add Gortexa for the first time. For an existing dependency, preview `gortexa upgrade --dry-run --to v0.30.4` instead. If you vendor dependencies, save local edits, run `go mod vendor` in a clean copy after adding imports and review the diff.
+Use this command only to add Gortexa for the first time. For an existing dependency, preview `gortexa upgrade --dry-run --to v0.30.5` instead. If you vendor dependencies, save local edits, run `go mod vendor` in a clean copy after adding imports and review the diff.
 
 ```bash
-go get github.com/yshengliao/gortexa@v0.30.4
+go get github.com/yshengliao/gortexa@v0.30.5
 ```
 
 Save the example as `main.go` in the new project's root or a fresh directory
@@ -246,7 +246,7 @@ new CLI in a separate directory and check its version before migration.
 
 ```sh
 cli_dir=$(mktemp -d) || exit 1
-GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.30.4
+GOBIN="$cli_dir" go install github.com/yshengliao/gortexa/cmd/gortexa@v0.30.5
 export PATH="$cli_dir:$PATH"
 gortexa version
 ```
@@ -255,8 +255,8 @@ gortexa version
 |---|---|
 | `gortexa update --check` | Show the CLI target. Use a fresh `GOBIN` for parallel installations. Explicit `--replace` retains the installed binary as `.previous` and refuses an existing backup or symlink. |
 | `gortexa outdated --all-modules` | Query available Go updates in the project, api and tools. `--json` streams Go module objects. |
-| `gortexa upgrade --dry-run --to v0.30.4` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
-| `gortexa migrate --dry-run --to v0.30.4` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
+| `gortexa upgrade --dry-run --to v0.30.5` | Build the application or library and compile tests with temporary module files. Tests are not executed. Omit `--dry-run` to apply changes to go.mod and go.sum, including transitive dependencies. |
+| `gortexa migrate --dry-run --to v0.30.5` | Plan conversion of a copied scaffold. Supply the original scaffold commit with `--baseline` to check for changes. |
 | `gortexa config validate --file etc/config.yaml` | Check effective framework settings. Only use `--external-auth` for application-owned authentication. |
 | `gortexa check` | Check tidy diffs, build from the module root, run vet and race tests. Add `--audit` or `--integration` as needed. Use isolated test services for integration tests. |
 | `gortexa audit --scan symbol` | Run govulncheck on the selected project. Package and module scans have broader scope than reachable calls. |
@@ -277,14 +277,14 @@ files outside the module if you do not use version control. The two files are
 published separately. If an upgrade is interrupted, restore both from the
 same revision before retrying. Rebuild and test with your deployment tags.
 
-For a new service, `gortexa create shop --framework-version v0.30.4` opts into
+For a new service, `gortexa create shop --framework-version v0.30.5` opts into
 the published module. Plain `create` keeps the embedded framework. For an
 existing scaffold, install the matching tagged tools, use a clean standalone Git root and the full ID of a trusted,
 unmodified scaffold commit. Keep the original checkout for rollback.
 
 ```sh
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.30.4 --dry-run
-gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.30.4 --out ../shop-next
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.30.5 --dry-run
+gortexa migrate --baseline "$PRISTINE_COMMIT" --to v0.30.5 --out ../shop-next
 (cd ../shop-next && gortexa check)
 ```
 
@@ -556,6 +556,22 @@ throughout the patch series.
 | v0.29.5 | Optional outbox and fault-injection helpers | Isolated database checks, replay equivalence and redrive after a sink outage |
 | v0.29.6 and later patches | Dependency review and API freeze | Consumer builds, compatibility checks, migration and rollback rehearsal |
 
+### Security updates in v0.30.5
+
+Rebuild and redeploy services that use the PostgreSQL pool or the HTTP
+gateway. Updating the CLI alone leaves existing service binaries unchanged.
+
+- **PostgreSQL.** With `sslmode=verify-ca` and no configured root certificate,
+  pgx v5.14.1 checks the server hostname against the certificate. Before
+  rollout, test a new connection using the same hostname as the service.
+  If it fails, check the certificate names and the DSN. Prefer
+  `sslmode=verify-full`.
+- **HTTP gateway.** grpc-gateway v2.35.0 reduces memory use when parsing
+  `Content-Type` parameters. Keep existing header limits in place.
+
+The database schema and protobuf contracts are unchanged. If you roll
+back to v0.30.4, the previous dependency versions return as well.
+
 ### CLI changes in v0.30.4
 
 When creating a project with `--framework-version`, use the directory in
@@ -652,7 +668,7 @@ error. The following APIs are opt-in.
 ### Transaction recovery in v0.30.0
 
 From v0.29.10, save the old binary and module files, then preview with
-`gortexa upgrade --dry-run --to v0.30.4`. Check that Go is on PATH and that
+`gortexa upgrade --dry-run --to v0.30.5`. Check that Go is on PATH and that
 relative replacements still point to their sibling modules. A local CLI
 build without version metadata can report `dev`. Check `go version -m` on
 the binary. A tagged installation avoids relying on the checkout.
