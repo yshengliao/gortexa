@@ -11,6 +11,8 @@ touches it names the api version it needs.
 
 ## [Unreleased]
 
+## [0.30.5] - 2026-12-27
+
 ### Security
 
 - Update pgx to v5.14.1 in the framework and development tools. With
@@ -20,6 +22,14 @@ touches it names the api version it needs.
   If a connection stops working, use a hostname covered by the certificate
   and prefer `sslmode=verify-full`. The pool still uses the extended query
   protocol.
+- Update grpc-gateway to v2.35.0 to limit memory use when parsing
+  `Content-Type` parameters
+  ([GHSA-q7q4-65hp-vgv3](https://github.com/grpc-ecosystem/grpc-gateway/security/advisories/GHSA-q7q4-65hp-vgv3)).
+
+### Upgrade
+
+- Rebuild and redeploy affected services. No schema migration or protobuf
+  regeneration is required.
 
 ## [0.30.4] - 2026-12-25
 
